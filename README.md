@@ -91,14 +91,6 @@ env   : --env    > $MAINICHI_NEWS_ENV    > ~/.config/mainichi-news/.env
 > # もしくは: uv run mainichi-news --env .env force  （--env はサブコマンドより前）
 > ```
 
-## 生徒向け 毎朝のニュースメールに登録する
-
-1. [config.actions.toml](config.actions.toml) を開き、編集ボタンを押します。
-2. `[deliver]` の `recipients` に、自分のメールアドレスを `"you@example.com",` の形式で1行追加します。**このリポジトリと変更履歴は公開です。公開してよいアドレスを使ってください。**
-3. Pull Request を作成します。管理者がマージすると、次回の定期配信から届きます。解除するときは、自分の行を削除する Pull Request を作成します。
-
-AI 要約はサーバー側で生成するので、生徒は API キーの発行や入力をせずに受け取れます。メールの宛先欄に他の受信者のアドレスは表示されません。
-
 ## メール送信の設定
 
 `SMTP_HOST` と送信先（`MAINICHI_NEWS_TO` か `[deliver].to`）の両方が揃ったときだけ送信する。

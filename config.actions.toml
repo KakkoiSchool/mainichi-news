@@ -5,10 +5,5 @@ digest_dir = "digest"
 model = "deepseek-flash"
 base_url = "https://api.deepseek.com"
 
-[deliver]
-recipients = [
-    # GitHub に公開してよいメールアドレスを1行ずつ追加してください。
-]
-
 [archive]
 enabled = false
