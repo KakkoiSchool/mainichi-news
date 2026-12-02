@@ -1,0 +1,9 @@
+# GitHub Actions 用。API キーやメール認証情報は Actions Secrets に登録する。
+digest_dir = "digest"
+
+[summarize]
+model = "deepseek-flash"
+base_url = "https://api.deepseek.com"
+
+[archive]
+enabled = false

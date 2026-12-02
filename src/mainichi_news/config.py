@@ -93,7 +93,7 @@ class SourceConfig:
 
 @dataclass
 class SummarizeConfig:
-    model: str = "deepseek-chat"
+    model: str = "deepseek-flash"
     base_url: str = "https://api.deepseek.com"
     top_n: int = 3
     others_n: int = 8

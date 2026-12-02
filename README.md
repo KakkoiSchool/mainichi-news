@@ -5,7 +5,7 @@ AI が毎朝、**島根県のローカルニュース**を要約してメール�
 - **実行**: 毎朝 06:00、または PC を起動したとき（1 日 1 回だけ / 同日 2 回目はスキップ）
 - **OS**: Linux (systemd user timer) / macOS (launchd LaunchAgent)
 - **ソース**: Google News RSS（島根・松江）+ Yahoo!ニュース 地域 RSS。API キー不要
-- **要約**: DeepSeek (`deepseek-chat`, OpenAI 互換 API)
+- **要約**: DeepSeek (`deepseek-flash`, OpenAI 互換 API)
 - **配信**: メール（HTML + テキスト）。未設定なら `digest/` に保存のみ
 - **アーカイブ**: `digest/YYYY-MM-DD.md` を git commit & push
 - **依存**: Python 3.13 のみ（サードパーティ製ランタイム依存ゼロ）
@@ -33,8 +33,8 @@ Actions 画面でワークフローを再有効化してください。
 
 リポジトリの Actions Secrets に `SMTP_HOST`、`SMTP_USER`、`SMTP_PASSWORD`、
 `MAINICHI_NEWS_TO` を登録します。必要に応じて `SMTP_FROM`、`SMTP_PORT`、
-`SMTP_STARTTLS` も登録してください。ホスト実行は RSS を使い、DeepSeek API の呼び出しと
-git アーカイブは無効にしています。
+`SMTP_STARTTLS` も登録してください。クラウド配信の設定は `config.actions.toml` にあります。
+`DEEPSEEK_API_KEY` を登録すると AI 要約を有効にできます。
 
 Actions の **Daily news → Run workflow** で動作確認できます。
 `send_email` をオフにするとプレビューのみを生成し、オンにすると設定済みの宛先に送信します。
@@ -76,7 +76,7 @@ env   : --env    > $MAINICHI_NEWS_ENV    > ~/.config/mainichi-news/.env
 | | `window_hours` | `30`（これより古い記事は捨てる） |
 | | `max_articles` | `30` |
 | | `yahoo` | `true`（Yahoo 地域 RSS を補助利用） |
-| `[summarize]` | `model` / `top_n` / `others_n` | `deepseek-chat` / `3` / `8` |
+| `[summarize]` | `model` / `top_n` / `others_n` | `deepseek-flash` / `3` / `8` |
 | `[deliver]` | `to` / `from` / `subject_prefix` | 空 / 空 / `【毎日ニュース】` |
 | `[archive]` | `enabled` / `push` | `true` / `true` |
 
@@ -90,6 +90,15 @@ env   : --env    > $MAINICHI_NEWS_ENV    > ~/.config/mainichi-news/.env
 > ln -sf "$PWD/.env" ~/.config/mainichi-news/.env   # リポジトリ側を正にする
 > # もしくは: uv run mainichi-news --env .env force  （--env はサブコマンドより前）
 > ```
+
+## 生徒向け DeepSeek API キーの設定
+
+1. [DeepSeek Platform](https://platform.deepseek.com/api_keys) で自分の API キーを発行します。API の利用料は別途かかります。[料金表](https://api-docs.deepseek.com/quick_start/pricing/)
+2. リポジトリのルートで `cp config.example.toml config.toml` と `cp .env.example .env` を実行します。すでにファイルがある場合は、そのファイルを編集します。
+3. `config.toml` の `[summarize]` で `model = "deepseek-flash"` を指定します。`.env` の `DEEPSEEK_API_KEY=` の右側に自分のキーを貼ります。キーをコミットしたり、チャットに貼ったりしないでください。
+4. `uv run mainichi-news --env .env preview` で要約を確認します。このコマンドでメールは送信されません。キーが空の場合は見出しだけのダイジェストになります。
+
+自分のリポジトリの GitHub Actions で要約するには、**Settings → Secrets and variables → Actions → New repository secret** で `DEEPSEEK_API_KEY` を登録します。モデルと接続先は `config.actions.toml` で設定します。
 
 ## メール送信の設定
 

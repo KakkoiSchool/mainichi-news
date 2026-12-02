@@ -24,6 +24,7 @@ jobs:
     timeout-minutes: 10
     env:
       TZ: Asia/Tokyo
+      MAINICHI_NEWS_CONFIG: config.actions.toml
     steps:
       - uses: actions/checkout@v4
         with:
@@ -36,14 +37,13 @@ jobs:
       - name: Configure the hosted run
         id: config
         run: |
-          export MAINICHI_NEWS_CONFIG="$RUNNER_TEMP/daily-news.toml"
-          echo "MAINICHI_NEWS_CONFIG=$MAINICHI_NEWS_CONFIG" >> "$GITHUB_ENV"
           echo "MAINICHI_NEWS_STATE=$RUNNER_TEMP/mainichi-news-state/last-run" >> "$GITHUB_ENV"
-          printf 'digest_dir = "%s/daily-news-digest"\n[archive]\nenabled = false\n' "$RUNNER_TEMP" > "$MAINICHI_NEWS_CONFIG"
           echo "day=$(date +%F)" >> "$GITHUB_OUTPUT"
 
       - name: Generate a preview
         if: github.event_name == 'workflow_dispatch' && !inputs.send_email
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
         run: uv run --locked mainichi-news preview > "$RUNNER_TEMP/daily-news-preview.md"
 
       - name: Restore today's delivery state
@@ -57,6 +57,7 @@ jobs:
       - name: Send today's digest
         if: (github.event_name == 'schedule' || inputs.send_email) && steps.delivery-state.outputs.cache-hit != 'true'
         env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
           SMTP_HOST: ${{ secrets.SMTP_HOST }}
           SMTP_PORT: ${{ secrets.SMTP_PORT }}
           SMTP_STARTTLS: ${{ secrets.SMTP_STARTTLS }}

@@ -13,7 +13,7 @@ max_per_query = 40
 timeout = 20
 
 [summarize]
-model = "deepseek-chat"
+model = "deepseek-flash"
 base_url = "https://api.deepseek.com"
 top_n = 3
 others_n = 8
