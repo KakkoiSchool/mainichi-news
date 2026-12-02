@@ -99,6 +99,16 @@ env   : --env    > $MAINICHI_NEWS_ENV    > ~/.config/mainichi-news/.env
 
 ### 管理者向け 配信ページを公開する
 
+学校の公開環境では [AI Handbook の Cloudflare 手順](https://github.com/KakkoiSchool/ai-handbook/blob/main/recipes/cloudflare.md) に沿って、GitHub Pages を入口、Cloudflare Worker を登録処理、D1 を非公開の保存先として使います。
+
+1. 学校の Cloudflare アカウントで `npx wrangler whoami` を確認します。`worker/` で D1 データベースを作成し、`wrangler.jsonc` の `DB` バインディングにその `database_id` を設定します。
+2. `npx wrangler d1 migrations apply DB --remote` を実行してから `npx wrangler deploy` で Worker を公開します。
+3. Worker の環境に `SUBSCRIPTIONS_ORIGIN` と `SUBSCRIPTIONS_READ_TOKEN` を設定します。オリジンは公開した Worker の HTTPS オリジンで、末尾のスラッシュは省きます。トークンは十分に長いランダムな値を作り、Worker の Secrets に保存します。
+4. Worker の Secrets に `SMTP_USER`、`SMTP_PASSWORD`、`SMTP_FROM` を登録します。Worker は既存の Gmail アプリパスワードを使い、Gmail SMTP の TLS ポート 465 で確認メールを送ります。
+5. GitHub Actions の Variables に同じ `SUBSCRIPTIONS_ORIGIN`、Secrets に同じ `SUBSCRIPTIONS_READ_TOKEN` を設定します。**Publish subscription page** を手動実行すると公開ページに登録・解除へのリンクが表示されます。
+
+### Python サーバーで運用する場合
+
 既存の SMTP 設定を使って、Python 3.13 が動く常時稼働のサーバーに配信ページを置きます。ページを公開するリバースプロキシには HTTPS を設定し、アクセスログには確認リンクのクエリ文字列を記録しないようにしてください。プロキシでも公開フォームのリクエストをレート制限してください。
 
 サーバーの環境に以下を設定します。

@@ -1,0 +1,136 @@
+import { sendConfirmation } from "./smtp.mjs";
+
+const actions = { subscribe: "登録", unsubscribe: "解除" };
+const tokenPattern = /^[a-f0-9]{64}$/;
+const emailPattern = /^[a-z0-9!#$%&'*+/=?^`{|}~._-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i;
+const headers = {
+  "Cache-Control": "no-store",
+  "Referrer-Policy": "no-referrer",
+  "X-Content-Type-Options": "nosniff",
+  "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+};
+
+const form = `<p>島根・松江のニュースを毎朝メールでお届けします。</p>
+<form action="/request" method="post">
+<label for="email">メールアドレス</label>
+<input type="email" id="email" name="email" maxlength="254" required autocomplete="email">
+<button name="action" value="subscribe">登録する</button>
+<button name="action" value="unsubscribe">解除する</button>
+</form><p>確認メールのリンクから手続きを確定してください。</p>`;
+
+function page(content, status = 200) {
+  return new Response(`<!doctype html><html lang="ja"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>毎日ニュース｜メール配信</title>
+<style>
+body{margin:0;padding:clamp(2rem,9vw,6rem) 1rem;font:1rem/1.7 system-ui,sans-serif;color:#172f2a;background:#eff5f3}
+main{box-sizing:border-box;max-width:36rem;margin:auto;padding:clamp(1.5rem,6vw,3rem);background:#fff;border:1px solid #c6d8d1;border-radius:1rem}
+h1{margin:0;color:#13483b;line-height:1.2}label{font-weight:650}
+input,button{box-sizing:border-box;font:inherit;padding:.6rem 1rem;border-radius:.4rem}
+input{display:block;width:100%;margin:.4rem 0 1rem;border:1px solid #53716b}
+button{margin:.25rem .4rem .25rem 0;color:white;background:#17564a;border:1px solid #17564a;cursor:pointer}
+button[value=unsubscribe]{color:#17564a;background:white}a{color:#17564a}
+</style><main><h1>毎日ニュース</h1>${content}</main></html>`, {
+    status, headers: { ...headers, "Content-Type": "text/html; charset=utf-8" },
+  });
+}
+
+function hex(bytes) {
+  return Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function hash(value) {
+  return new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)));
+}
+
+async function readForm(request, origin) {
+  const length = Number(request.headers.get("Content-Length"));
+  if (request.headers.get("Origin") !== origin ||
+      request.headers.get("Content-Type")?.split(";")[0] !== "application/x-www-form-urlencoded" ||
+      !(length > 0 && length <= 2048)) return new URLSearchParams();
+  return new URLSearchParams(await request.text());
+}
+
+async function handle(request, env) {
+  const url = new URL(request.url);
+  if (request.method === "GET" && url.pathname === "/") return page(form);
+  const now = Math.floor(Date.now() / 1000);
+
+  if (request.method === "GET" && url.pathname === "/internal/recipients") {
+    const supplied = request.headers.get("Authorization") ?? "";
+    if (!env.SUBSCRIPTIONS_READ_TOKEN || !crypto.subtle.timingSafeEqual(
+      await hash(supplied), await hash(`Bearer ${env.SUBSCRIPTIONS_READ_TOKEN}`),
+    )) return new Response(null, { status: 404, headers });
+    const { results } = await env.DB.prepare("SELECT email FROM subscribers ORDER BY email").all();
+    return Response.json(results.map(row => row.email), { headers });
+  }
+
+  if (request.method === "POST" && url.pathname === "/request") {
+    const values = await readForm(request, url.origin);
+    const email = (values.get("email") ?? "").trim();
+    const action = values.get("action");
+    const local = email.split("@")[0];
+    if (email.length > 254 || local.length > 64 || local.startsWith(".") ||
+        local.endsWith(".") || local.includes("..") || !emailPattern.test(email) ||
+        !Object.hasOwn(actions, action)) {
+      return page('<p>入力を確認してください。</p><a href="/">戻る</a>', 400);
+    }
+    const address = email.slice(0, local.length + 1) + email.slice(local.length + 1).toLowerCase();
+    const token = hex(crypto.getRandomValues(new Uint8Array(32)));
+    const digest = hex(await hash(token));
+    const insert = env.DB.prepare(`INSERT INTO requests(token_hash,email,action,expires)
+      SELECT ?,?,?,? WHERE
+      (SELECT count(*) FROM requests WHERE expires > ?) < 60 AND
+      NOT EXISTS (SELECT 1 FROM requests WHERE email = ? AND action = ? AND expires > ?)`)
+      .bind(digest, address, action, now + 3600, now, address, action, now + 3300);
+    const [, result] = await env.DB.batch([
+      env.DB.prepare("DELETE FROM requests WHERE expires <= ?").bind(now), insert,
+    ]);
+    if (result.meta.changes) {
+      try {
+        if (!env.SUBSCRIPTIONS_ORIGIN || url.origin !== env.SUBSCRIPTIONS_ORIGIN) {
+          throw new Error("Missing canonical origin");
+        }
+        await sendConfirmation(env, address, action, `${env.SUBSCRIPTIONS_ORIGIN}/confirm?token=${token}`);
+      } catch {
+        await env.DB.prepare("UPDATE requests SET status = 'closed' WHERE token_hash = ?")
+          .bind(digest).run();
+        return page('<p>確認メールを送信できませんでした。時間をおいて再試行してください。</p>', 503);
+      }
+    }
+    return page('<p>確認メールをリクエストしました。届いたメールから手続きを続けてください。</p>');
+  }
+
+  if (url.pathname === "/confirm" && ["GET", "POST"].includes(request.method)) {
+    const values = request.method === "GET" ? url.searchParams : await readForm(request, url.origin);
+    const token = values.get("token") ?? "";
+    if (tokenPattern.test(token)) {
+      const digest = hex(await hash(token));
+      if (request.method === "GET") {
+        const pending = await env.DB.prepare(
+          "SELECT action FROM requests WHERE token_hash = ? AND status = 'pending' AND expires > ?",
+        ).bind(digest, now).first();
+        if (pending) return page(`<p>配信の${actions[pending.action]}を確定します。</p>
+<form method="post" action="/confirm"><input type="hidden" name="token" value="${token}">
+<button>手続きを確定する</button></form>`);
+      } else {
+        const confirmed = await env.DB.prepare(`UPDATE requests SET status = 'confirmed'
+          WHERE token_hash = ? AND status = 'pending' AND expires > ? RETURNING action`)
+          .bind(digest, now).first();
+        if (confirmed) return page(`<p>配信の${actions[confirmed.action]}が完了しました。</p><a href="/">配信ページへ</a>`);
+      }
+    }
+    return page('<p>リンクは無効か、期限切れです。</p><a href="/">もう一度手続きする</a>', 400);
+  }
+  return page('<p>ページが見つかりません。</p><a href="/">配信ページへ</a>', 404);
+}
+
+export default {
+  async fetch(request, env) {
+    try {
+      return await handle(request, env);
+    } catch {
+      return page("<p>現在サービスを利用できません。</p>", 503);
+    }
+  },
+};
