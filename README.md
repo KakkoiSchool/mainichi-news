@@ -25,6 +25,21 @@ uv run mainichi-news preview   # メール送らず Markdown を表示
 uv run mainichi-news run       # 今日の分を実行（同日 2 回目は no-op）
 ```
 
+## GitHub Actions で毎朝配信
+
+公開リポジトリの標準 Linux ランナーで、毎朝 06:17（日本時間）に配信します。
+GitHub の負荷で開始が遅れることがあります。公開リポジトリで 60 日間活動がない場合は、
+Actions 画面でワークフローを再有効化してください。
+
+リポジトリの Actions Secrets に `SMTP_HOST`、`SMTP_USER`、`SMTP_PASSWORD`、
+`MAINICHI_NEWS_TO` を登録します。必要に応じて `SMTP_FROM`、`SMTP_PORT`、
+`SMTP_STARTTLS` も登録してください。ホスト実行は RSS を使い、DeepSeek API の呼び出しと
+git アーカイブは無効にしています。
+
+Actions の **Daily news → Run workflow** で動作確認できます。
+`send_email` をオフにするとプレビューのみを生成し、オンにすると設定済みの宛先に送信します。
+送信済みの日付は Actions キャッシュに保存し、キャッシュが残っている間は同日の再実行で送信をスキップします。
+
 ## コマンド
 
 | コマンド | 動作 |

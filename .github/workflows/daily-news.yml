@@ -1,0 +1,80 @@
+name: Daily news
+
+on:
+  schedule:
+    - cron: '17 21 * * *' # 06:17 JST
+  workflow_dispatch:
+    inputs:
+      send_email:
+        description: Send today's digest to the configured address
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: daily-news
+  cancel-in-progress: false
+
+jobs:
+  digest:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TZ: Asia/Tokyo
+      MAINICHI_NEWS_CONFIG: ${{ runner.temp }}/daily-news.toml
+      MAINICHI_NEWS_STATE: ${{ runner.temp }}/mainichi-news-state/last-run
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: '3.13'
+
+      - name: Configure the hosted run
+        id: config
+        run: |
+          printf 'digest_dir = "%s/daily-news-digest"\n[archive]\nenabled = false\n' "$RUNNER_TEMP" > "$MAINICHI_NEWS_CONFIG"
+          echo "day=$(date +%F)" >> "$GITHUB_OUTPUT"
+
+      - name: Generate a preview
+        if: github.event_name == 'workflow_dispatch' && !inputs.send_email
+        run: uv run --locked mainichi-news preview > "$RUNNER_TEMP/daily-news-preview.md"
+
+      - name: Restore today's delivery state
+        id: delivery-state
+        if: github.event_name == 'schedule' || inputs.send_email
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/mainichi-news-state
+          key: daily-news-delivered-${{ steps.config.outputs.day }}
+
+      - name: Send today's digest
+        if: (github.event_name == 'schedule' || inputs.send_email) && steps.delivery-state.outputs.cache-hit != 'true'
+        env:
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_STARTTLS: ${{ secrets.SMTP_STARTTLS }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          SMTP_FROM: ${{ secrets.SMTP_FROM }}
+          MAINICHI_NEWS_TO: ${{ secrets.MAINICHI_NEWS_TO }}
+        run: |
+          : "${SMTP_HOST:?SMTP_HOST is required}"
+          : "${SMTP_USER:?SMTP_USER is required}"
+          : "${SMTP_PASSWORD:?SMTP_PASSWORD is required}"
+          : "${MAINICHI_NEWS_TO:?MAINICHI_NEWS_TO is required}"
+          uv run --locked mainichi-news run
+          # Keep recipient metadata out of the public repository's Actions cache.
+          sed -i '2,$d' "$MAINICHI_NEWS_STATE"
+
+      - name: Save today's delivery state
+        if: (github.event_name == 'schedule' || inputs.send_email) && steps.delivery-state.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/mainichi-news-state
+          key: ${{ steps.delivery-state.outputs.cache-primary-key }}
