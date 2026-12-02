@@ -93,6 +93,8 @@ env   : --env    > $MAINICHI_NEWS_ENV    > ~/.config/mainichi-news/.env
 
 ## メール配信の登録・解除ページ
 
+[毎日ニュースの配信ページ](https://kakkoischool.github.io/mainichi-news/)
+
 配信ページでメールアドレスを入力し、「登録する」か「解除する」を選びます。届いた確認メールのリンクを開き、ページで手続きを確定します。リンクの有効期限は1時間です。アドレスと登録状況はサーバーの SQLite に保存されます。生徒用の API キーや GitHub アカウントは不要です。
 
 ### 管理者向け 配信ページを公開する
@@ -113,7 +115,7 @@ uv run --locked --with gunicorn gunicorn --bind 127.0.0.1:8080 \
   --workers 2 --threads 4 'mainichi_news.subscriptions:create_app()'
 ```
 
-GitHub Actions の Variables に同じ `SUBSCRIPTIONS_ORIGIN` を設定し、Secrets に `SUBSCRIPTIONS_READ_TOKEN` を登録すると、日次ジョブは確認済みの宛先を非公開の API から取得します。既存の管理者宛先にも引き続き配信します。
+GitHub Actions の Variables に同じ `SUBSCRIPTIONS_ORIGIN` を設定し、Secrets に `SUBSCRIPTIONS_READ_TOKEN` を登録すると、日次ジョブは確認済みの宛先を非公開の API から取得します。既存の管理者宛先にも引き続き配信します。設定後、Actions の **Publish subscription page** を手動実行すると公開ページに登録・解除へのリンクが表示されます。
 
 ## メール送信の設定
 

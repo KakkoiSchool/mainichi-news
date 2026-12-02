@@ -1,0 +1,61 @@
+name: Publish subscription page
+
+on:
+  push:
+    branches: [main]
+    paths: ['site/**', '.github/workflows/pages.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/configure-pages@v5
+      - name: Build public page
+        env:
+          SUBSCRIPTIONS_ORIGIN: ${{ vars.SUBSCRIPTIONS_ORIGIN }}
+        run: |
+          mkdir -p _site
+          python3 - <<'PY'
+          import html
+          import os
+          from pathlib import Path
+          from urllib.parse import urlsplit
+
+          page = Path("site/index.html").read_text(encoding="utf-8")
+          origin = os.environ["SUBSCRIPTIONS_ORIGIN"]
+          if origin:
+              url = urlsplit(origin)
+              if (url.scheme != "https" or not url.hostname or url.username or url.password
+                      or origin != f"https://{url.netloc}"):
+                  raise SystemExit("SUBSCRIPTIONS_ORIGIN must be an HTTPS origin")
+              start = page.index("    <!-- subscription status start -->")
+              end = page.index("    <!-- subscription status end -->")
+              link = html.escape(origin, quote=True) + "/"
+              page = page[:start] + (
+                  f'    <a class="action" href="{link}">メール配信の登録・解除</a>\n'
+                  "    <p>メールアドレスを入力し、届いた確認メールで手続きを確定してください。</p>\n"
+              ) + page[end:]
+          Path("_site/index.html").write_text(page, encoding="utf-8")
+          PY
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - uses: actions/deploy-pages@v4
+        id: deployment
