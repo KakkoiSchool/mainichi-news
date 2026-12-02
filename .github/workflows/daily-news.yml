@@ -24,8 +24,6 @@ jobs:
     timeout-minutes: 10
     env:
       TZ: Asia/Tokyo
-      MAINICHI_NEWS_CONFIG: ${{ runner.temp }}/daily-news.toml
-      MAINICHI_NEWS_STATE: ${{ runner.temp }}/mainichi-news-state/last-run
     steps:
       - uses: actions/checkout@v4
         with:
@@ -38,6 +36,9 @@ jobs:
       - name: Configure the hosted run
         id: config
         run: |
+          export MAINICHI_NEWS_CONFIG="$RUNNER_TEMP/daily-news.toml"
+          echo "MAINICHI_NEWS_CONFIG=$MAINICHI_NEWS_CONFIG" >> "$GITHUB_ENV"
+          echo "MAINICHI_NEWS_STATE=$RUNNER_TEMP/mainichi-news-state/last-run" >> "$GITHUB_ENV"
           printf 'digest_dir = "%s/daily-news-digest"\n[archive]\nenabled = false\n' "$RUNNER_TEMP" > "$MAINICHI_NEWS_CONFIG"
           echo "day=$(date +%F)" >> "$GITHUB_OUTPUT"
 
