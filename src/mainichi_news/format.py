@@ -62,9 +62,10 @@ def _render_masthead(digest: Digest) -> str:
     day = digest.day
     edition = f"{day.year}年{day.month}月{day.day}日（{WEEKDAYS[day.weekday()]}）"
     return (
-        '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">'
+        '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" '
+        'style="width:100%;border-collapse:collapse;">'
         '<tr><td align="center" bgcolor="#f7f2e7" '
-        'style="background-color:#f7f2e7;color:#25201c;padding:18px 12px;'
+        'style="background-color:#f7f2e7;color:#25201c;padding:18px 12px;text-align:center;'
         'border-top:5px solid #75382d;border-bottom:4px double #75382d;">'
         '<p style="margin:0 0 4px;font-size:13px;font-weight:bold;letter-spacing:0.18em;">'
         '島根版</p>'
