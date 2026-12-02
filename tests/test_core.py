@@ -135,6 +135,38 @@ def test_email_message_is_multipart(digest):
     assert digest.one_liner in body
 
 
+def test_email_sends_registered_recipients_without_exposing_addresses(tmp_path, digest):
+    from unittest.mock import patch
+
+    from mainichi_news.config import load_config
+    from mainichi_news.deliver.email import EmailDeliverer
+
+    path = tmp_path / "config.toml"
+    path.write_text(
+        '[deliver]\n'
+        'to = "owner@example.com"\n'
+        'from = "sender@example.com"\n'
+        'recipients = ["student@example.com", "owner@example.com"]\n',
+        encoding="utf-8",
+    )
+    cfg = load_config(path, tmp_path / ".env")
+    cfg.deliver.smtp_host = "smtp.example.com"
+    cfg.deliver.smtp_port = 465
+    cfg.deliver.smtp_user = "sender@example.com"
+    cfg.deliver.smtp_password = "secret"
+
+    with patch("mainichi_news.deliver.email.smtplib.SMTP_SSL") as smtp:
+        client = smtp.return_value.__enter__.return_value
+        client.send_message.return_value = {}
+        result = EmailDeliverer(cfg).send(digest, digest.subject, "# md", "<p>html</p>")
+
+    args, kwargs = client.send_message.call_args
+    assert kwargs["to_addrs"] == ["owner@example.com", "student@example.com"]
+    assert str(args[0]["To"]) == "undisclosed-recipients:;"
+    assert "student@example.com" not in args[0].as_string()
+    assert result == "email:accepted=2,refused=0"
+
+
 def test_file_deliverer_writes_markdown(tmp_path, digest):
     from mainichi_news.deliver.file import FileDeliverer
 

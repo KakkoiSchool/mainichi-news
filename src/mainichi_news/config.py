@@ -6,6 +6,9 @@ import os
 import shlex
 import tomllib
 from dataclasses import dataclass, field
+from email.errors import MessageError
+from email.headerregistry import Address
+from email.utils import getaddresses
 from pathlib import Path
 
 APP_NAME = "mainichi-news"
@@ -113,10 +116,19 @@ class DeliverConfig:
     smtp_starttls: bool = True
     smtp_user: str = ""
     smtp_password: str = ""
+    recipients: list[str] = field(default_factory=list)
 
     @property
     def email_enabled(self) -> bool:
-        return bool(self.to and self.smtp_host)
+        return bool((self.to or self.recipients) and self.smtp_host)
+
+    @property
+    def envelope_recipients(self) -> list[str]:
+        addresses = [address for _, address in getaddresses([self.to]) if address]
+        unique = {}
+        for address in [*addresses, *self.recipients]:
+            unique.setdefault(address.casefold(), address)
+        return list(unique.values())
 
 
 @dataclass
@@ -212,6 +224,17 @@ def load_config(path: Path | None = None, env_path: Path | None = None) -> Confi
     cfg.deliver.smtp_user = cfg.secret("SMTP_USER")
     cfg.deliver.smtp_password = cfg.secret("SMTP_PASSWORD")
     cfg.deliver.to = cfg.deliver.to or cfg.secret("SMTP_TO")
+    recipients = dl.get("recipients", [])
+    if not isinstance(recipients, list) or not all(isinstance(value, str) for value in recipients):
+        raise ConfigError("[deliver].recipients にはメールアドレスの配列を指定してください")
+    for index, value in enumerate(recipients, start=1):
+        try:
+            address = Address(addr_spec=value.strip())
+            if not address.domain or not address.username:
+                raise ValueError("Incomplete email address")
+        except (ValueError, MessageError):
+            raise ConfigError(f"[deliver].recipients の {index} 件目のアドレスが無効です") from None
+        cfg.deliver.recipients.append(address.addr_spec)
 
     ar = _section(data, "archive")
     cfg.archive.enabled = _as_bool(ar.get("enabled", cfg.archive.enabled), True)

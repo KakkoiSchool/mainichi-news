@@ -91,14 +91,13 @@ env   : --env    > $MAINICHI_NEWS_ENV    > ~/.config/mainichi-news/.env
 > # もしくは: uv run mainichi-news --env .env force  （--env はサブコマンドより前）
 > ```
 
-## 生徒向け DeepSeek API キーの設定
+## 生徒向け 毎朝のニュースメールに登録する
 
-1. [DeepSeek Platform](https://platform.deepseek.com/api_keys) で自分の API キーを発行します。API の利用料は別途かかります。[料金表](https://api-docs.deepseek.com/quick_start/pricing/)
-2. リポジトリのルートで `cp config.example.toml config.toml` と `cp .env.example .env` を実行します。すでにファイルがある場合は、そのファイルを編集します。
-3. `config.toml` の `[summarize]` で `model = "deepseek-flash"` を指定します。`.env` の `DEEPSEEK_API_KEY=` の右側に自分のキーを貼ります。キーをコミットしたり、チャットに貼ったりしないでください。
-4. `uv run mainichi-news --env .env preview` で要約を確認します。このコマンドでメールは送信されません。キーが空の場合は見出しだけのダイジェストになります。
+1. [config.actions.toml](config.actions.toml) を開き、編集ボタンを押します。
+2. `[deliver]` の `recipients` に、自分のメールアドレスを `"you@example.com",` の形式で1行追加します。**このリポジトリと変更履歴は公開です。公開してよいアドレスを使ってください。**
+3. Pull Request を作成します。管理者がマージすると、次回の定期配信から届きます。解除するときは、自分の行を削除する Pull Request を作成します。
 
-自分のリポジトリの GitHub Actions で要約するには、**Settings → Secrets and variables → Actions → New repository secret** で `DEEPSEEK_API_KEY` を登録します。モデルと接続先は `config.actions.toml` で設定します。
+AI 要約はサーバー側で生成するので、生徒は API キーの発行や入力をせずに受け取れます。メールの宛先欄に他の受信者のアドレスは表示されません。
 
 ## メール送信の設定
 
