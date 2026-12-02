@@ -111,6 +111,7 @@ def test_render_html_escapes(digest):
 def test_email_message_is_multipart(digest):
     from mainichi_news.config import Config
     from mainichi_news.deliver.email import EmailDeliverer
+    from mainichi_news.format import render_html, render_markdown
 
     cfg = Config()
     cfg.deliver.to = "to@example.com"
@@ -118,9 +119,20 @@ def test_email_message_is_multipart(digest):
     cfg.deliver.smtp_host = "smtp.example.com"
     cfg.deliver.smtp_user = "from@example.com"
     cfg.deliver.smtp_password = "secret"
-    message = EmailDeliverer(cfg).build_message(digest, digest.subject, "# md", "<p>html</p>")
+    message = EmailDeliverer(cfg).build_message(
+        digest, digest.subject, render_markdown(digest), render_html(digest)
+    )
     assert message["Subject"].startswith("【毎日ニュース】11/11(水) 島根")
     assert message.get_content_type() == "multipart/alternative"
+    plain = message.get_body(preferencelist=("plain",)).get_content()
+    html = message.get_body(preferencelist=("html",)).get_content()
+    assert plain.startswith("# 毎日ニュース 2026-11-11 (水) — 島根")
+    masthead, body = html.split("</table>", 1)
+    assert "島根版" in masthead
+    assert "毎日ニュース</h1>" in masthead
+    assert "松江・出雲・石見・隠岐" in masthead
+    assert "2026年11月11日（水）" in masthead
+    assert digest.one_liner in body
 
 
 def test_file_deliverer_writes_markdown(tmp_path, digest):

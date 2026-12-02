@@ -58,6 +58,27 @@ def _esc(text: str) -> str:
     return html.escape(text, quote=True)
 
 
+def _render_masthead(digest: Digest) -> str:
+    day = digest.day
+    edition = f"{day.year}年{day.month}月{day.day}日（{WEEKDAYS[day.weekday()]}）"
+    return (
+        '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" '
+        'style="width:100%;border-collapse:collapse;">'
+        '<tr><td align="center" bgcolor="#f7f2e7" '
+        'style="background-color:#f7f2e7;color:#25201c;padding:18px 12px;text-align:center;'
+        'border-top:5px solid #75382d;border-bottom:4px double #75382d;">'
+        '<p style="margin:0 0 4px;font-size:13px;font-weight:bold;letter-spacing:0.18em;">'
+        '島根版</p>'
+        '<h1 style="margin:0;font-family:\'Yu Mincho\',\'Hiragino Mincho ProN\','
+        '\'Noto Serif CJK JP\',Georgia,serif;font-size:36px;'
+        'line-height:1.2;font-weight:700;">毎日ニュース</h1>'
+        '<p style="margin:8px 0 0;font-size:13px;">松江・出雲・石見・隠岐</p>'
+        '<p style="margin:12px 0 0;padding-top:8px;border-top:1px solid #bca89a;'
+        f'font-size:13px;">{edition}</p>'
+        '</td></tr></table>'
+    )
+
+
 def render_html(digest: Digest) -> str:
     parts: list[str] = [
         (
@@ -65,10 +86,7 @@ def render_html(digest: Digest) -> str:
             '\'Noto Sans JP\',sans-serif;max-width:640px;margin:0 auto;color:#1a1a1a;'
             'line-height:1.7;font-size:15px;">'
         ),
-        (
-            '<h1 style="font-size:20px;border-bottom:2px solid #333;padding-bottom:8px;">'
-            f"毎日ニュース {_esc(date_label(digest.day))} — 島根</h1>"
-        ),
+        _render_masthead(digest),
     ]
     if digest.one_liner:
         parts.append(
