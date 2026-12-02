@@ -91,6 +91,30 @@ env   : --env    > $MAINICHI_NEWS_ENV    > ~/.config/mainichi-news/.env
 > # もしくは: uv run mainichi-news --env .env force  （--env はサブコマンドより前）
 > ```
 
+## メール配信の登録・解除ページ
+
+配信ページでメールアドレスを入力し、「登録する」か「解除する」を選びます。届いた確認メールのリンクを開き、ページで手続きを確定します。リンクの有効期限は1時間です。アドレスと登録状況はサーバーの SQLite に保存されます。生徒用の API キーや GitHub アカウントは不要です。
+
+### 管理者向け 配信ページを公開する
+
+既存の SMTP 設定を使って、Python 3.13 が動く常時稼働のサーバーに配信ページを置きます。ページを公開するリバースプロキシには HTTPS を設定し、アクセスログには確認リンクのクエリ文字列を記録しないようにしてください。プロキシでも公開フォームのリクエストをレート制限してください。
+
+サーバーの環境に以下を設定します。
+
+- `SUBSCRIPTIONS_ORIGIN` は配信ページの HTTPS オリジンです。末尾のスラッシュは省きます。
+- `SUBSCRIPTIONS_DB` は永続ボリューム上の SQLite ファイルの絶対パスです。サービスのユーザーだけが読み書きできるディレクトリに置きます。
+- `SUBSCRIPTIONS_READ_TOKEN` は `python -c 'import secrets; print(secrets.token_urlsafe(32))'` などで生成した共有シークレットです。
+- SMTP 設定は下の「メール送信の設定」を参照してください。サーバーでは TLS が必須です。
+
+サーバーのプロセスマネージャーから次のコマンドを常時実行し、リバースプロキシから `127.0.0.1:8080` へ転送します。
+
+```bash
+uv run --locked --with gunicorn gunicorn --bind 127.0.0.1:8080 \
+  --workers 2 --threads 4 'mainichi_news.subscriptions:create_app()'
+```
+
+GitHub Actions の Variables に同じ `SUBSCRIPTIONS_ORIGIN` を設定し、Secrets に `SUBSCRIPTIONS_READ_TOKEN` を登録すると、日次ジョブは確認済みの宛先を非公開の API から取得します。既存の管理者宛先にも引き続き配信します。
+
 ## メール送信の設定
 
 `SMTP_HOST` と送信先（`MAINICHI_NEWS_TO` か `[deliver].to`）の両方が揃ったときだけ送信する。
