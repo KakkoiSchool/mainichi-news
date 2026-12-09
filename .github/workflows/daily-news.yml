@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       send_email:
-        description: Send today's digest to the configured address
+        description: Send today's digest to confirmed subscribers
         type: boolean
         default: false
 

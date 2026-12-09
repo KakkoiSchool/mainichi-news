@@ -31,13 +31,15 @@ uv run mainichi-news run       # 今日の分を実行（同日 2 回目は no-o
 GitHub の負荷で開始が遅れることがあります。公開リポジトリで 60 日間活動がない場合は、
 Actions 画面でワークフローを再有効化してください。
 
-リポジトリの Actions Secrets に `SMTP_HOST`、`SMTP_USER`、`SMTP_PASSWORD`、
-`MAINICHI_NEWS_TO` を登録します。必要に応じて `SMTP_FROM`、`SMTP_PORT`、
-`SMTP_STARTTLS` も登録してください。クラウド配信の設定は `config.actions.toml` にあります。
+リポジトリの Actions Secrets に `SMTP_HOST`、`SMTP_USER`、`SMTP_PASSWORD` を登録します。
+必要に応じて `SMTP_FROM`、`SMTP_PORT`、`SMTP_STARTTLS` も登録してください。
+配信先は下記の「メール配信の登録・解除ページ」で確認済みの登録者から取得するため、
+`MAINICHI_NEWS_TO` は不要です。
+クラウド配信の設定は `config.actions.toml` にあります。
 `DEEPSEEK_API_KEY` を登録すると AI 要約を有効にできます。
 
 Actions の **Daily news → Run workflow** で動作確認できます。
-`send_email` をオフにするとプレビューのみを生成し、オンにすると設定済みの宛先に送信します。
+`send_email` をオフにするとプレビューのみを生成し、オンにすると確認済みの登録者に送信します。
 送信済みの日付は Actions キャッシュに保存し、キャッシュが残っている間は同日の再実行で送信をスキップします。
 
 ## コマンド
@@ -95,7 +97,7 @@ env   : --env    > $MAINICHI_NEWS_ENV    > ~/.config/mainichi-news/.env
 
 [毎日ニュースの配信ページ](https://kakkoischool.github.io/mainichi-news/)
 
-配信ページでメールアドレスを入力し、「登録する」か「解除する」を選びます。届いた確認メールのリンクを開き、ページで手続きを確定します。リンクの有効期限は1時間です。アドレスと登録状況はサーバーの SQLite に保存されます。生徒用の API キーや GitHub アカウントは不要です。登録が完了すると「今日のニュースを受け取る」ボタンが表示され、朝の配信で生成された当日のダイジェストをメールで受け取れます。各ニュースメールの末尾から配信解除の確認画面を開けます。
+配信ページでメールアドレスを入力し、「登録する」か「解除する」を選びます。届いた確認メールのリンクを開き、ページで手続きを確定します。リンクの有効期限は1時間です。アドレスと登録状況は Cloudflare D1 の非公開データベースに保存されます。生徒用の API キーや GitHub アカウントは不要です。登録が完了すると「今日のニュースを受け取る」ボタンが表示され、朝の配信で生成された当日のダイジェストをメールで受け取れます。各ニュースメールの末尾から配信解除の確認画面を開けます。
 
 ### 管理者向け 配信ページを公開する
 
@@ -112,7 +114,8 @@ env   : --env    > $MAINICHI_NEWS_ENV    > ~/.config/mainichi-news/.env
 
 ## メール送信の設定
 
-`SMTP_HOST` と送信先（`MAINICHI_NEWS_TO` か `[deliver].to`）の両方が揃ったときだけ送信する。
+ローカルで `mainichi-news run` を実行するときは、`SMTP_HOST` と送信先
+（`MAINICHI_NEWS_TO` か `[deliver].to`）の両方が揃ったときだけ送信する。
 どちらかが空だと「保存のみ」で静かにスキップするので、まず `status` で確認する。
 
 ```bash
@@ -270,6 +273,7 @@ tests/                # pytest（ネットワーク不要）
 uv sync --extra dev
 uv run pytest
 uv run ruff check src tests scripts
+node --test worker/test/delivery.mjs   # 登録・今日のニュース・配信解除（Node.js 24）
 ```
 
 テストはネットワークと API キー不要。実 RSS の疎通確認は `preview` で行う。
