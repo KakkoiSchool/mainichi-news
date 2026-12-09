@@ -105,8 +105,10 @@ env   : --env    > $MAINICHI_NEWS_ENV    > ~/.config/mainichi-news/.env
 2. `npx wrangler d1 migrations apply DB --remote` を実行してから `npx wrangler deploy` で Worker を公開します。
 3. Worker の環境に `SUBSCRIPTIONS_ORIGIN` と `SUBSCRIPTIONS_READ_TOKEN` を設定します。オリジンは公開した Worker の HTTPS オリジンで、末尾のスラッシュは省きます。トークンは十分に長いランダムな値を作り、Worker の Secrets に保存します。
 4. Worker の Secrets に `SMTP_USER`、`SMTP_PASSWORD`、`SMTP_FROM` を登録します。Worker は既存の Gmail アプリパスワードを使い、Gmail SMTP の TLS ポート 465 で確認メールを送ります。
-5. 既存の管理者宛先にも配信する場合は、配信ページでそのアドレスを登録・確認してください。ポータル連携後の日次配信は確認済みの宛先に送ります。
+5. 既存の管理者宛先にも配信する場合は、配信ページでそのアドレスを登録・確認してください。Worker とポータルを連携した日次配信は確認済みの宛先に送るため、`MAINICHI_NEWS_TO` は不要です。
 6. GitHub Actions の Variables に同じ `SUBSCRIPTIONS_ORIGIN`、Secrets に同じ `SUBSCRIPTIONS_READ_TOKEN` を設定します。**Publish subscription page** を手動実行すると公開ページに登録・解除へのリンクが表示されます。
+
+既存の Python ポータルが返す文字列の宛先一覧を使い続ける場合は、従来どおり `MAINICHI_NEWS_TO` の管理者宛先と登録済み宛先に配信し、Worker の当日ニュース配信は使いません。
 
 ## メール送信の設定
 

@@ -39,6 +39,8 @@ def get_subscribers(origin, token):
     records = json.loads(portal_request(origin, token, "GET", "/internal/recipients"))
     if not isinstance(records, list):
         raise TypeError("Invalid subscription portal response")
+    if all(isinstance(record, str) for record in records):
+        return None, records
     links = {}
     for record in records:
         if (not isinstance(record, dict) or not isinstance(record.get("email"), str)
@@ -46,7 +48,7 @@ def get_subscribers(origin, token):
                 or not re.fullmatch(r"[a-f0-9]{64}", record["token"])):
             raise ValueError("Invalid subscription portal record")
         links[record["email"]] = f"{origin}/unsubscribe?token={record['token']}"
-    return links
+    return links, None
 
 
 if __name__ == "__main__":
@@ -57,10 +59,14 @@ if __name__ == "__main__":
         raise SystemExit(run_once(cfg))
     try:
         token = os.environ["SUBSCRIPTIONS_READ_TOKEN"]
-        subscribers = get_subscribers(origin, token)
+        links, legacy = get_subscribers(origin, token)
     except (KeyError, OSError, TypeError, ValueError, RuntimeError) as exc:
         raise SystemExit(f"Could not load subscribers ({type(exc).__name__})") from None
+    if legacy is not None:
+        cfg.deliver.recipients = legacy
+        raise SystemExit(run_once(cfg))
     cfg.deliver.to = ""
+    subscribers = links
     cfg.deliver.recipients = list(subscribers)
     cfg.deliver.unsubscribe_links = {email.casefold(): link for email, link in subscribers.items()}
 

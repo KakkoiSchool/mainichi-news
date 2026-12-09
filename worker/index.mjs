@@ -63,6 +63,11 @@ function actionForm(path, token, label) {
 <button>${label}</button></form>`;
 }
 
+function registeredPage(newsToken) {
+  return page('<p>登録済みです。</p>' +
+    actionForm("/today", newsToken, "今日のニュースを受け取る"));
+}
+
 async function handle(request, env) {
   const url = new URL(request.url);
   if (request.method === "GET" && url.pathname === "/") return page(form);
@@ -159,7 +164,8 @@ async function handle(request, env) {
     const insert = env.DB.prepare(`INSERT INTO requests(token_hash,email,action,expires)
       SELECT ?,?,?,? WHERE
       (SELECT count(*) FROM requests WHERE expires > ?) < 60 AND
-      NOT EXISTS (SELECT 1 FROM requests WHERE email = ? AND action = ? AND expires > ?)`)
+      NOT EXISTS (SELECT 1 FROM requests WHERE email = ? AND action = ?
+        AND status = 'pending' AND expires > ?)`)
       .bind(digest, address, action, now + 3600, now, address, action, now + 3300);
     const [, result] = await env.DB.batch([
       env.DB.prepare("DELETE FROM requests WHERE expires <= ?").bind(now), insert,
@@ -203,6 +209,17 @@ async function handle(request, env) {
             `<script nonce="${nonce}">document.querySelector("form").requestSubmit();</script>`,
             200, nonce);
         }
+        const settled = await env.DB.prepare(`SELECT action, news_token FROM requests
+          WHERE token_hash = ? AND status = 'confirmed' AND expires > ?`).bind(digest, now).first();
+        if (settled?.action === "subscribe" && settled.news_token) {
+          const subscriber = await env.DB.prepare(
+            "SELECT news_token FROM subscribers WHERE news_token = ?",
+          ).bind(settled.news_token).first();
+          if (subscriber) return registeredPage(subscriber.news_token);
+        }
+        if (settled?.action === "unsubscribe") {
+          return page('<p>配信は解除されています。</p><a href="/">配信ページへ</a>');
+        }
       } else {
         const confirmed = await env.DB.prepare(`UPDATE requests SET status = 'confirmed'
           WHERE token_hash = ? AND status = 'pending' AND expires > ? RETURNING action, email`)
@@ -210,10 +227,17 @@ async function handle(request, env) {
         if (confirmed?.action === "subscribe") {
           const subscriber = await env.DB.prepare("SELECT news_token FROM subscribers WHERE email = ?")
             .bind(confirmed.email).first();
-          if (subscriber) return page('<p>登録済みです。</p>' +
-            actionForm("/today", subscriber.news_token, "今日のニュースを受け取る"));
+          if (subscriber) return registeredPage(subscriber.news_token);
         }
         if (confirmed) return page('<p>配信を解除しました。</p><a href="/">配信ページへ</a>');
+        const settled = await env.DB.prepare(`SELECT action, news_token FROM requests
+          WHERE token_hash = ? AND status = 'confirmed' AND expires > ?`).bind(digest, now).first();
+        if (settled?.action === "subscribe" && settled.news_token) {
+          const subscriber = await env.DB.prepare(
+            "SELECT news_token FROM subscribers WHERE news_token = ?",
+          ).bind(settled.news_token).first();
+          if (subscriber) return registeredPage(subscriber.news_token);
+        }
       }
     }
     return page('<p>リンクは無効か、期限切れです。</p><a href="/">もう一度手続きする</a>', 400);

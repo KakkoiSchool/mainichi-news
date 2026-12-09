@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { createHash, timingSafeEqual } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
 test("verify registration, request today's digest once, and confirm unsubscribe", async () => {
   const db = new DatabaseSync(":memory:");
-  for (const name of ["0001_subscriptions.sql", "0002_delivery.sql"]) {
-    db.exec(await readFile(new URL("../migrations/" + name, import.meta.url), "utf8"));
+  const migrations = new URL("../migrations/", import.meta.url);
+  for (const name of (await readdir(migrations)).filter(name => name.endsWith(".sql")).sort()) {
+    db.exec(await readFile(new URL(name, migrations), "utf8"));
   }
   const dbBinding = {
     prepare(sql) {
@@ -71,6 +72,12 @@ test("verify registration, request today's digest once, and confirm unsubscribe"
   const registeredPage = await registered.text();
   assert.match(registeredPage, /登録済み/);
   const newsToken = registeredPage.match(/name="token" value="([a-f0-9]{64})"/)[1];
+  const reopenedPage = await (await request(verify.pathname + verify.search)).text();
+  assert.match(reopenedPage, /登録済み/);
+  assert.ok(reopenedPage.includes(`name="token" value="${newsToken}"`));
+  const replayedPage = await (await request("/confirm", { method: "POST", content: { token } })).text();
+  assert.match(replayedPage, /登録済み/);
+  assert.ok(replayedPage.includes(`name="token" value="${newsToken}"`));
   assert.equal((await request("/today", { method: "POST", content: { token: newsToken } })).status, 200);
   const [, recipient, subject, body] = mails[1];
   assert.equal(recipient, email);
@@ -86,4 +93,19 @@ test("verify registration, request today's digest once, and confirm unsubscribe"
   await request("/unsubscribe", { method: "POST", content: { token: unsubscribe } });
   assert.deepEqual(await (await request("/internal/recipients", { secret: true })).json(), []);
   assert.equal((await request("/today", { method: "POST", content: { token: newsToken } })).status, 404);
+  assert.equal((await request(verify.pathname + verify.search)).status, 400);
+
+  assert.equal((await request("/request", { method: "POST", content: { email, action: "subscribe" } })).status, 200);
+  const renewed = new URL(mails.at(-1)[3]);
+  const renewedToken = renewed.searchParams.get("token");
+  assert.notEqual(renewedToken, token);
+  assert.equal((await request(renewed.pathname + renewed.search)).status, 200);
+  const renewedPage = await (await request("/confirm", {
+    method: "POST", content: { token: renewedToken },
+  })).text();
+  const renewedNewsToken = renewedPage.match(/name="token" value="([a-f0-9]{64})"/)[1];
+  assert.notEqual(renewedNewsToken, newsToken);
+  assert.equal((await request(verify.pathname + verify.search)).status, 400);
+  assert.equal((await request("/today", { method: "POST", content: { token: newsToken } })).status, 404);
+  assert.equal((await request("/today", { method: "POST", content: { token: renewedNewsToken } })).status, 200);
 });
