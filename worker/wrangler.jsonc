@@ -9,6 +9,7 @@
     {
       "binding": "DB",
       "database_name": "mainichi-news-subscriptions",
+      "database_id": "aec8b22c-7bc6-4e26-ae8d-04d28894c0e0",
     },
   ],
 }

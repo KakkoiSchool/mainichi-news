@@ -58,7 +58,7 @@ jobs:
         if: (github.event_name == 'schedule' || inputs.send_email) && steps.delivery-state.outputs.cache-hit != 'true'
         env:
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
-          SUBSCRIPTIONS_ORIGIN: ${{ vars.SUBSCRIPTIONS_ORIGIN }}
+          SUBSCRIPTIONS_ORIGIN: ${{ vars.SUBSCRIPTIONS_ORIGIN || (github.repository == 'KakkoiSchool/mainichi-news' && 'https://mainichi-news-subscriptions.kakkoi-school.workers.dev') }}
           SUBSCRIPTIONS_READ_TOKEN: ${{ secrets.SUBSCRIPTIONS_READ_TOKEN }}
           SMTP_HOST: ${{ secrets.SMTP_HOST }}
           SMTP_PORT: ${{ secrets.SMTP_PORT }}

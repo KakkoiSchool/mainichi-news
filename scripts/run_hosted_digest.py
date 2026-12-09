@@ -1,5 +1,7 @@
 """Publish the day's digest and deliver to confirmed subscribers."""
 
+import hashlib
+import hmac
 import json
 import logging
 import os
@@ -64,7 +66,11 @@ if __name__ == "__main__":
     if not origin:
         raise SystemExit(run_once(cfg))
     try:
-        token = os.environ["SUBSCRIPTIONS_READ_TOKEN"]
+        token = os.environ.get("SUBSCRIPTIONS_READ_TOKEN") or hmac.new(
+            os.environ["SMTP_PASSWORD"].encode(),
+            b"mainichi-news:subscriptions:v1",
+            hashlib.sha256,
+        ).hexdigest()
         links, legacy = get_subscribers(origin, token)
     except (KeyError, OSError, TypeError, ValueError, RuntimeError) as exc:
         raise SystemExit(f"Could not load subscribers ({type(exc).__name__})") from None
