@@ -5,7 +5,7 @@ const tokenPattern = /^[a-f0-9]{64}$/;
 const emailPattern = /^[a-z0-9!#$%&'*+/=?^`{|}~._-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i;
 const headers = {
   "Cache-Control": "no-store",
-  "Referrer-Policy": "no-referrer",
+  "Referrer-Policy": "origin",
   "X-Content-Type-Options": "nosniff",
   "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
 };
@@ -47,11 +47,23 @@ async function hash(value) {
 }
 
 async function readForm(request, origin) {
-  const length = Number(request.headers.get("Content-Length"));
   if (request.headers.get("Origin") !== origin ||
       request.headers.get("Content-Type")?.split(";")[0] !== "application/x-www-form-urlencoded" ||
-      !(length > 0 && length <= 2048)) return new URLSearchParams();
-  return new URLSearchParams(await request.text());
+      !request.body) return new URLSearchParams();
+  const reader = request.body.getReader();
+  const decoder = new TextDecoder();
+  let length = 0;
+  let body = "";
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) return new URLSearchParams(body + decoder.decode());
+    length += value.byteLength;
+    if (length > 2048) {
+      await reader.cancel();
+      return new URLSearchParams();
+    }
+    body += decoder.decode(value, { stream: true });
+  }
 }
 
 function today() {
@@ -196,7 +208,7 @@ async function handle(request, env) {
         return page('<p>確認メールを送信できませんでした。時間をおいて再試行してください。</p>', 503);
       }
     }
-    return page('<p>確認メールをリクエストしました。届いたメールから手続きを続けてください。</p>');
+    return page('<p>確認メールを確認してください。届いたメールのリンクを開くと手続きが完了します。</p>');
   }
 
   if (url.pathname === "/confirm" && ["GET", "POST"].includes(request.method)) {

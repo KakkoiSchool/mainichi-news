@@ -19,6 +19,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shutil
 import subprocess
@@ -69,7 +70,7 @@ def temp_digest_env(root: Path) -> tuple[Path, dict[str, str]]:
     cfg.write_text(
         textwrap.dedent(
             f"""
-            digest_dir = "{root / 'digest'}"
+            digest_dir = {json.dumps(str(root / "digest"), ensure_ascii=False)}
 
             [archive]
             enabled = false
@@ -270,9 +271,10 @@ def windows_digest(root: Path, env: dict[str, str]) -> None:
     schtasks = _schtasks()
     name = f"mn-e2e-digest-{os.getpid()}"
     wrapper = root / "digest.cmd"
-    sets = "".join(f"set {k}={v}\r\n" for k, v in env.items())
+    sets = "".join(f'set "{k}={v}"\n' for k, v in env.items())
+    output = root / "digest-task.log"
     wrapper.write_text(
-        f'@echo off\r\n{sets}"{sys.executable}" -m mainichi_news run\r\n',
+        f'@echo off\n{sets}"{sys.executable}" -m mainichi_news run > "{output}" 2>&1\n',
         encoding="utf-8",
     )
     start = (datetime.now() + timedelta(minutes=1)).strftime("%H:%M")
@@ -282,8 +284,15 @@ def windows_digest(root: Path, env: dict[str, str]) -> None:
         raise Skip(f"schtasks /Create 不可: {created.stderr.strip()}")
     try:
         path = digest_path(root)
-        wait_for(path.exists, timeout=300, what="digest file from Task Scheduler")
-        first = state_path(env).read_text(encoding="utf-8")
+        state_file = state_path(env)
+        try:
+            wait_for(lambda: path.exists() and state_file.exists(), timeout=300,
+                     what="digest file and delivery state from Task Scheduler")
+        except Fail:
+            if output.exists():
+                log(output.read_text(encoding="utf-8", errors="replace"))
+            raise
+        first = state_file.read_text(encoding="utf-8")
         done = run([schtasks, "/Run", "/TN", name], timeout=60)
         if done.returncode != 0:
             raise Fail(f"schtasks /Run failed: {done.stderr.strip()}")

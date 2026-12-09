@@ -44,20 +44,25 @@ test("verify registration, request today's digest once, and confirm unsubscribe"
   const email = "student@example.test";
   const key = "test-delivery-key";
   const env = { DB: dbBinding, SUBSCRIPTIONS_READ_TOKEN: key, SUBSCRIPTIONS_ORIGIN: origin };
-  function request(path, { method = "GET", content, secret } = {}) {
+  function request(path, { method = "GET", content, secret, omitLength } = {}) {
     const headers = { Origin: origin };
     if (secret) headers.Authorization = "Bearer " + key;
     let body;
     if (content) {
       body = method === "PUT" ? JSON.stringify(content) : new URLSearchParams(content).toString();
-      headers["Content-Length"] = Buffer.byteLength(body);
+      if (!omitLength) headers["Content-Length"] = Buffer.byteLength(body);
       headers["Content-Type"] = method === "PUT" ? "application/json" : "application/x-www-form-urlencoded";
     }
     return app.fetch(new Request(origin + path, { method, body, headers }), env);
   }
 
   assert.equal((await request("/internal/recipients")).status, 404);
-  assert.equal((await request("/request", { method: "POST", content: { email, action: "subscribe" } })).status, 200);
+  const signup = await request("/request", {
+    method: "POST", content: { email, action: "subscribe" }, omitLength: true,
+  });
+  assert.equal(signup.status, 200);
+  assert.equal(signup.headers.get("Referrer-Policy"), "origin");
+  assert.match(await signup.text(), /確認メールを確認してください/);
   const verify = new URL(mails[0][3]);
   const token = verify.searchParams.get("token");
   assert.ok(db.prepare("SELECT 1 FROM requests WHERE token_hash = ?").get(
