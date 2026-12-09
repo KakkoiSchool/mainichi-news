@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       send_email:
-        description: Send today's digest to the configured address
+        description: Send today's digest to confirmed subscribers
         type: boolean
         default: false
 
@@ -71,7 +71,6 @@ jobs:
           : "${SMTP_HOST:?SMTP_HOST is required}"
           : "${SMTP_USER:?SMTP_USER is required}"
           : "${SMTP_PASSWORD:?SMTP_PASSWORD is required}"
-          : "${MAINICHI_NEWS_TO:?MAINICHI_NEWS_TO is required}"
           uv run --locked python scripts/run_hosted_digest.py
           # Keep recipient metadata out of the public repository's Actions cache.
           sed -i '2,$d' "$MAINICHI_NEWS_STATE"

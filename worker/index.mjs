@@ -1,4 +1,4 @@
-import { sendConfirmation } from "./smtp.mjs";
+import { sendConfirmation, sendMail } from "./smtp.mjs";
 
 const actions = { subscribe: "登録", unsubscribe: "解除" };
 const tokenPattern = /^[a-f0-9]{64}$/;
@@ -18,7 +18,8 @@ const form = `<p>島根・松江のニュースを毎朝メールでお届けし
 <button name="action" value="unsubscribe">解除する</button>
 </form><p>確認メールのリンクから手続きを確定してください。</p>`;
 
-function page(content, status = 200) {
+function page(content, status = 200, nonce = "") {
+  const policy = headers["Content-Security-Policy"] + (nonce ? `; script-src 'nonce-${nonce}'` : "");
   return new Response(`<!doctype html><html lang="ja"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>毎日ニュース｜メール配信</title>
@@ -31,7 +32,9 @@ input{display:block;width:100%;margin:.4rem 0 1rem;border:1px solid #53716b}
 button{margin:.25rem .4rem .25rem 0;color:white;background:#17564a;border:1px solid #17564a;cursor:pointer}
 button[value=unsubscribe]{color:#17564a;background:white}a{color:#17564a}
 </style><main><h1>毎日ニュース</h1>${content}</main></html>`, {
-    status, headers: { ...headers, "Content-Type": "text/html; charset=utf-8" },
+    status, headers: {
+      ...headers, "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": policy,
+    },
   });
 }
 
@@ -51,18 +54,106 @@ async function readForm(request, origin) {
   return new URLSearchParams(await request.text());
 }
 
+function today() {
+  return new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Tokyo" }).format(new Date());
+}
+
+function actionForm(path, token, label) {
+  return `<form method="post" action="${path}"><input type="hidden" name="token" value="${token}">
+<button>${label}</button></form>`;
+}
+
+function registeredPage(newsToken) {
+  return page('<p>登録済みです。</p>' +
+    actionForm("/today", newsToken, "今日のニュースを受け取る"));
+}
+
+function canonicalOrigin(env, url) {
+  const origin = env.SUBSCRIPTIONS_ORIGIN;
+  return typeof origin === "string" && origin.startsWith("https://") && origin === url.origin
+    ? origin : null;
+}
+
 async function handle(request, env) {
   const url = new URL(request.url);
   if (request.method === "GET" && url.pathname === "/") return page(form);
   const now = Math.floor(Date.now() / 1000);
 
-  if (request.method === "GET" && url.pathname === "/internal/recipients") {
+  if (url.pathname.startsWith("/internal/")) {
     const supplied = request.headers.get("Authorization") ?? "";
     if (!env.SUBSCRIPTIONS_READ_TOKEN || !crypto.subtle.timingSafeEqual(
       await hash(supplied), await hash(`Bearer ${env.SUBSCRIPTIONS_READ_TOKEN}`),
     )) return new Response(null, { status: 404, headers });
-    const { results } = await env.DB.prepare("SELECT email FROM subscribers ORDER BY email").all();
-    return Response.json(results.map(row => row.email), { headers });
+    if (request.method === "GET" && url.pathname === "/internal/recipients") {
+      const { results } = await env.DB.prepare(
+        "SELECT email, unsubscribe_token AS token FROM subscribers ORDER BY email",
+      ).all();
+      return Response.json({ subscribers: results }, { headers });
+    }
+    if (request.method === "PUT" && url.pathname === "/internal/digest") {
+      const size = Number(request.headers.get("Content-Length"));
+      if (!(size > 0 && size <= 400000)) {
+        return new Response(null, { status: 413, headers });
+      }
+      const { day, subject, markdown } = await request.json();
+      if (day !== today() || typeof subject !== "string" || !subject ||
+          typeof markdown !== "string" || !markdown || markdown.length > 100000) {
+        return new Response(null, { status: 400, headers });
+      }
+      await env.DB.prepare(`INSERT INTO daily_digest VALUES (1,?,?,?)
+        ON CONFLICT(id) DO UPDATE SET day=excluded.day, subject=excluded.subject,
+          markdown=excluded.markdown`).bind(day, subject, markdown).run();
+      return new Response(null, { status: 204, headers });
+    }
+    return new Response(null, { status: 404, headers });
+  }
+
+  if (url.pathname === "/unsubscribe" && ["GET", "POST"].includes(request.method)) {
+    const parameters = request.method === "GET" ? url.searchParams : await readForm(request, url.origin);
+    const token = parameters.get("token") ?? "";
+    if (!tokenPattern.test(token)) return page('<p>リンクは無効です。</p>', 400);
+    if (request.method === "GET") {
+      const subscriber = await env.DB.prepare("SELECT 1 FROM subscribers WHERE unsubscribe_token = ?")
+        .bind(token).first();
+      if (subscriber) return page('<p>毎日ニュースの配信を解除します。</p>' +
+        actionForm("/unsubscribe", token, "配信解除を確定する"));
+      return page('<p>配信はすでに解除されています。</p>');
+    }
+    await env.DB.batch([
+      env.DB.prepare(`UPDATE requests SET status = 'closed' WHERE status = 'pending'
+        AND email IN (SELECT email FROM subscribers WHERE unsubscribe_token = ?)`).bind(token),
+      env.DB.prepare(`DELETE FROM requested_delivery WHERE news_token IN
+        (SELECT news_token FROM subscribers WHERE unsubscribe_token = ?)`).bind(token),
+      env.DB.prepare("DELETE FROM subscribers WHERE unsubscribe_token = ?").bind(token),
+    ]);
+    return page('<p>配信を解除しました。</p><a href="/">配信ページへ</a>');
+  }
+
+  if (url.pathname === "/today" && request.method === "POST") {
+    const token = (await readForm(request, url.origin)).get("token") ?? "";
+    if (!tokenPattern.test(token)) return page('<p>リンクは無効です。</p>', 400);
+    const subscriber = await env.DB.prepare("SELECT email, unsubscribe_token FROM subscribers WHERE news_token = ?")
+      .bind(token).first();
+    if (!subscriber) return page('<p>配信ページから登録してください。</p><a href="/">配信ページへ</a>', 404);
+    const origin = canonicalOrigin(env, url);
+    if (!origin) return page('<p>現在サービスを利用できません。</p>', 503);
+    const day = today();
+    const digest = await env.DB.prepare("SELECT subject, markdown FROM daily_digest WHERE day = ?")
+      .bind(day).first();
+    const retry = actionForm("/today", token, "今日のニュースを受け取る");
+    if (!digest) return page('<p>今日のニュースはまだ準備中です。朝の配信後にもう一度お試しください。</p>' + retry);
+    const claimed = await env.DB.prepare(`INSERT INTO requested_delivery VALUES (?,?)
+      ON CONFLICT(news_token) DO UPDATE SET day=excluded.day WHERE day != excluded.day RETURNING day`)
+      .bind(token, day).first();
+    if (!claimed) return page('<p>今日のニュースはすでにリクエスト済みです。</p>');
+    try {
+      await sendMail(env, subscriber.email, digest.subject,
+        `${digest.markdown}\n\n配信解除: ${origin}/unsubscribe?token=${subscriber.unsubscribe_token}`);
+    } catch {
+      await env.DB.prepare("DELETE FROM requested_delivery WHERE news_token = ? AND day = ?").bind(token, day).run();
+      return page('<p>メールを送信できませんでした。</p>' + retry, 503);
+    }
+    return page('<p>今日のニュースをメールで送信しました。</p>');
   }
 
   if (request.method === "POST" && url.pathname === "/request") {
@@ -81,17 +172,24 @@ async function handle(request, env) {
     const insert = env.DB.prepare(`INSERT INTO requests(token_hash,email,action,expires)
       SELECT ?,?,?,? WHERE
       (SELECT count(*) FROM requests WHERE expires > ?) < 60 AND
-      NOT EXISTS (SELECT 1 FROM requests WHERE email = ? AND action = ? AND expires > ?)`)
+      NOT EXISTS (SELECT 1 FROM requests WHERE email = ? AND action = ?
+        AND status = 'pending' AND expires > ?)`)
       .bind(digest, address, action, now + 3600, now, address, action, now + 3300);
     const [, result] = await env.DB.batch([
       env.DB.prepare("DELETE FROM requests WHERE expires <= ?").bind(now), insert,
     ]);
     if (result.meta.changes) {
+      const origin = canonicalOrigin(env, url);
       try {
-        if (!env.SUBSCRIPTIONS_ORIGIN || url.origin !== env.SUBSCRIPTIONS_ORIGIN) {
+        if (!origin) {
           throw new Error("Missing canonical origin");
         }
-        await sendConfirmation(env, address, action, `${env.SUBSCRIPTIONS_ORIGIN}/confirm?token=${token}`);
+        const current = await env.DB.prepare("SELECT unsubscribe_token FROM subscribers WHERE email = ?")
+          .bind(address).first();
+        const unsubscribe = current
+          ? `${origin}/unsubscribe?token=${current.unsubscribe_token}`
+          : `${origin}/`;
+        await sendConfirmation(env, address, action, `${origin}/confirm?token=${token}`, unsubscribe);
       } catch {
         await env.DB.prepare("UPDATE requests SET status = 'closed' WHERE token_hash = ?")
           .bind(digest).run();
@@ -110,14 +208,45 @@ async function handle(request, env) {
         const pending = await env.DB.prepare(
           "SELECT action FROM requests WHERE token_hash = ? AND status = 'pending' AND expires > ?",
         ).bind(digest, now).first();
-        if (pending) return page(`<p>配信の${actions[pending.action]}を確定します。</p>
-<form method="post" action="/confirm"><input type="hidden" name="token" value="${token}">
-<button>手続きを確定する</button></form>`);
+        if (pending) {
+          const confirmation = `<p>配信の${actions[pending.action]}を確定します。</p>` +
+            actionForm("/confirm", token, "手続きを確定する");
+          if (pending.action === "unsubscribe") return page(confirmation);
+          // A link preview performing a plain GET cannot change subscription state.
+          const nonce = crypto.randomUUID();
+          return page(confirmation +
+            `<script nonce="${nonce}">document.querySelector("form").requestSubmit();</script>`,
+            200, nonce);
+        }
+        const settled = await env.DB.prepare(`SELECT action, news_token FROM requests
+          WHERE token_hash = ? AND status = 'confirmed' AND expires > ?`).bind(digest, now).first();
+        if (settled?.action === "subscribe" && settled.news_token) {
+          const subscriber = await env.DB.prepare(
+            "SELECT news_token FROM subscribers WHERE news_token = ?",
+          ).bind(settled.news_token).first();
+          if (subscriber) return registeredPage(subscriber.news_token);
+        }
+        if (settled?.action === "unsubscribe") {
+          return page('<p>配信は解除されています。</p><a href="/">配信ページへ</a>');
+        }
       } else {
         const confirmed = await env.DB.prepare(`UPDATE requests SET status = 'confirmed'
-          WHERE token_hash = ? AND status = 'pending' AND expires > ? RETURNING action`)
+          WHERE token_hash = ? AND status = 'pending' AND expires > ? RETURNING action, email`)
           .bind(digest, now).first();
-        if (confirmed) return page(`<p>配信の${actions[confirmed.action]}が完了しました。</p><a href="/">配信ページへ</a>`);
+        if (confirmed?.action === "subscribe") {
+          const subscriber = await env.DB.prepare("SELECT news_token FROM subscribers WHERE email = ?")
+            .bind(confirmed.email).first();
+          if (subscriber) return registeredPage(subscriber.news_token);
+        }
+        if (confirmed) return page('<p>配信を解除しました。</p><a href="/">配信ページへ</a>');
+        const settled = await env.DB.prepare(`SELECT action, news_token FROM requests
+          WHERE token_hash = ? AND status = 'confirmed' AND expires > ?`).bind(digest, now).first();
+        if (settled?.action === "subscribe" && settled.news_token) {
+          const subscriber = await env.DB.prepare(
+            "SELECT news_token FROM subscribers WHERE news_token = ?",
+          ).bind(settled.news_token).first();
+          if (subscriber) return registeredPage(subscriber.news_token);
+        }
       }
     }
     return page('<p>リンクは無効か、期限切れです。</p><a href="/">もう一度手続きする</a>', 400);

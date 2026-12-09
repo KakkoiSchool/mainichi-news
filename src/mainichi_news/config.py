@@ -117,6 +117,7 @@ class DeliverConfig:
     smtp_user: str = ""
     smtp_password: str = ""
     recipients: list[str] = field(default_factory=list)
+    unsubscribe_links: dict[str, str] = field(default_factory=dict)
 
     @property
     def email_enabled(self) -> bool:
@@ -127,7 +128,8 @@ class DeliverConfig:
         addresses = [address for _, address in getaddresses([self.to]) if address]
         unique = {}
         for address in [*addresses, *self.recipients]:
-            unique.setdefault(address.casefold(), address)
+            key = address if self.unsubscribe_links else address.casefold()
+            unique.setdefault(key, address)
         return list(unique.values())
 
 

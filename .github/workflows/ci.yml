@@ -59,3 +59,18 @@ jobs:
             exit 0
           fi
           exit "$code"
+
+  worker:
+    name: worker integration test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Registration, digest, and unsubscribe flow
+        run: node --test worker/test/delivery.mjs
