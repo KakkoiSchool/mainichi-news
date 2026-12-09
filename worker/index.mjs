@@ -68,6 +68,12 @@ function registeredPage(newsToken) {
     actionForm("/today", newsToken, "今日のニュースを受け取る"));
 }
 
+function canonicalOrigin(env, url) {
+  const origin = env.SUBSCRIPTIONS_ORIGIN;
+  return typeof origin === "string" && origin.startsWith("https://") && origin === url.origin
+    ? origin : null;
+}
+
 async function handle(request, env) {
   const url = new URL(request.url);
   if (request.method === "GET" && url.pathname === "/") return page(form);
@@ -82,7 +88,7 @@ async function handle(request, env) {
       const { results } = await env.DB.prepare(
         "SELECT email, unsubscribe_token AS token FROM subscribers ORDER BY email",
       ).all();
-      return Response.json(results, { headers });
+      return Response.json({ subscribers: results }, { headers });
     }
     if (request.method === "PUT" && url.pathname === "/internal/digest") {
       const size = Number(request.headers.get("Content-Length"));
@@ -129,6 +135,8 @@ async function handle(request, env) {
     const subscriber = await env.DB.prepare("SELECT email, unsubscribe_token FROM subscribers WHERE news_token = ?")
       .bind(token).first();
     if (!subscriber) return page('<p>配信ページから登録してください。</p><a href="/">配信ページへ</a>', 404);
+    const origin = canonicalOrigin(env, url);
+    if (!origin) return page('<p>現在サービスを利用できません。</p>', 503);
     const day = today();
     const digest = await env.DB.prepare("SELECT subject, markdown FROM daily_digest WHERE day = ?")
       .bind(day).first();
@@ -140,7 +148,7 @@ async function handle(request, env) {
     if (!claimed) return page('<p>今日のニュースはすでにリクエスト済みです。</p>');
     try {
       await sendMail(env, subscriber.email, digest.subject,
-        `${digest.markdown}\n\n配信解除: ${env.SUBSCRIPTIONS_ORIGIN}/unsubscribe?token=${subscriber.unsubscribe_token}`);
+        `${digest.markdown}\n\n配信解除: ${origin}/unsubscribe?token=${subscriber.unsubscribe_token}`);
     } catch {
       await env.DB.prepare("DELETE FROM requested_delivery WHERE news_token = ? AND day = ?").bind(token, day).run();
       return page('<p>メールを送信できませんでした。</p>' + retry, 503);
@@ -171,16 +179,17 @@ async function handle(request, env) {
       env.DB.prepare("DELETE FROM requests WHERE expires <= ?").bind(now), insert,
     ]);
     if (result.meta.changes) {
+      const origin = canonicalOrigin(env, url);
       try {
-        if (!env.SUBSCRIPTIONS_ORIGIN || url.origin !== env.SUBSCRIPTIONS_ORIGIN) {
+        if (!origin) {
           throw new Error("Missing canonical origin");
         }
         const current = await env.DB.prepare("SELECT unsubscribe_token FROM subscribers WHERE email = ?")
           .bind(address).first();
         const unsubscribe = current
-          ? `${env.SUBSCRIPTIONS_ORIGIN}/unsubscribe?token=${current.unsubscribe_token}`
-          : `${env.SUBSCRIPTIONS_ORIGIN}/`;
-        await sendConfirmation(env, address, action, `${env.SUBSCRIPTIONS_ORIGIN}/confirm?token=${token}`, unsubscribe);
+          ? `${origin}/unsubscribe?token=${current.unsubscribe_token}`
+          : `${origin}/`;
+        await sendConfirmation(env, address, action, `${origin}/confirm?token=${token}`, unsubscribe);
       } catch {
         await env.DB.prepare("UPDATE requests SET status = 'closed' WHERE token_hash = ?")
           .bind(digest).run();

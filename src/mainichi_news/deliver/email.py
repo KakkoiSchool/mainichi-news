@@ -49,7 +49,7 @@ class EmailDeliverer:
                 return smtp.send_message(message, **envelope)
             refused = {}
             for address in cfg.envelope_recipients:
-                link = cfg.unsubscribe_links[address.casefold()]
+                link = cfg.unsubscribe_links[address]
                 footer = f'<p><a href="{escape(link, quote=True)}">配信解除</a></p>'
                 body, closing, tail = html.rpartition("</body>")
                 personalized_html = body + footer + closing + tail if closing else html + footer

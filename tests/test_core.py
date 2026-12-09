@@ -223,3 +223,35 @@ def test_hosted_digest_has_a_private_unsubscribe_link_for_each_recipient(digest)
         for body in message.iter_parts():
             assert link in body.get_content()
             assert cfg.deliver.unsubscribe_links[cfg.deliver.recipients[1 - index]] not in body.get_content()
+
+
+def test_personalized_delivery_keeps_case_distinct_recipients(digest):
+    from unittest.mock import patch
+
+    from mainichi_news.config import Config
+    from mainichi_news.deliver.email import EmailDeliverer
+
+    cfg = Config()
+    cfg.deliver.smtp_host = "smtp.example.test"
+    cfg.deliver.smtp_port = 465
+    cfg.deliver.smtp_user = "sender@example.test"
+    cfg.deliver.smtp_password = "test-secret"
+    cfg.deliver.recipients = ["Student@example.test", "student@example.test"]
+    cfg.deliver.unsubscribe_links = {
+        "Student@example.test": "https://news.example.test/unsubscribe?token=" + "a" * 64,
+        "student@example.test": "https://news.example.test/unsubscribe?token=" + "b" * 64,
+    }
+
+    with patch("mainichi_news.deliver.email.smtplib.SMTP_SSL") as smtp:
+        client = smtp.return_value.__enter__.return_value
+        client.send_message.return_value = {}
+        delivery = EmailDeliverer(cfg).send(digest, digest.subject, "news", "<p>news</p>")
+
+    assert delivery == "email:accepted=2,refused=0"
+    assert len(client.send_message.call_args_list) == 2
+    for index, (args, kwargs) in enumerate(client.send_message.call_args_list):
+        address = cfg.deliver.recipients[index]
+        assert kwargs["to_addrs"] == [address]
+        assert cfg.deliver.unsubscribe_links[address] in "".join(
+            part.get_content() for part in args[0].iter_parts()
+        )

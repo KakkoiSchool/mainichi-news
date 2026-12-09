@@ -16,10 +16,12 @@ def loaded_script():
 
 def test_worker_records_become_personalized_unsubscribe_links(monkeypatch):
     module = loaded_script()
-    records = [
-        {"email": "first@example.test", "token": "a" * 64},
-        {"email": "second@example.test", "token": "b" * 64},
-    ]
+    records = {
+        "subscribers": [
+            {"email": "first@example.test", "token": "a" * 64},
+            {"email": "second@example.test", "token": "b" * 64},
+        ]
+    }
     monkeypatch.setattr(
         module, "portal_request", lambda *args, **kwargs: json.dumps(records).encode()
     )
@@ -31,6 +33,16 @@ def test_worker_records_become_personalized_unsubscribe_links(monkeypatch):
     }
 
 
+def test_empty_worker_subscriber_object_is_not_treated_as_legacy(monkeypatch):
+    module = loaded_script()
+    monkeypatch.setattr(
+        module, "portal_request", lambda *args, **kwargs: b'{"subscribers": []}'
+    )
+    links, legacy = module.get_subscribers("https://news.example.test", "secret")
+    assert links == {}
+    assert legacy is None
+
+
 def test_legacy_string_records_keep_admin_delivery(monkeypatch):
     module = loaded_script()
     records = ["first@example.test", "second@example.test"]
@@ -40,6 +52,23 @@ def test_legacy_string_records_keep_admin_delivery(monkeypatch):
     links, legacy = module.get_subscribers("https://news.example.test", "secret")
     assert links is None
     assert legacy == records
+
+
+def test_legacy_empty_string_list_keeps_admin_delivery(monkeypatch):
+    module = loaded_script()
+    monkeypatch.setattr(module, "portal_request", lambda *args, **kwargs: b"[]")
+    links, legacy = module.get_subscribers("https://news.example.test", "secret")
+    assert links is None
+    assert legacy == []
+
+
+def test_invalid_worker_object_is_rejected(monkeypatch):
+    module = loaded_script()
+    monkeypatch.setattr(
+        module, "portal_request", lambda *args, **kwargs: b'{"subscribers": "nope"}'
+    )
+    with pytest.raises(TypeError):
+        module.get_subscribers("https://news.example.test", "secret")
 
 
 def test_mixed_records_are_rejected(monkeypatch):

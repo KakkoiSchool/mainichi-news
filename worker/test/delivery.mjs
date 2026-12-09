@@ -67,7 +67,7 @@ test("verify registration, request today's digest once, and confirm unsubscribe"
     method: "PUT", secret: true, content: { day, subject: "Test digest", markdown: "Today's story" },
   })).status, 204);
   assert.equal((await request(verify.pathname + verify.search)).status, 200);
-  assert.deepEqual(await (await request("/internal/recipients", { secret: true })).json(), []);
+  assert.deepEqual(await (await request("/internal/recipients", { secret: true })).json(), { subscribers: [] });
   const registered = await request("/confirm", { method: "POST", content: { token } });
   const registeredPage = await registered.text();
   assert.match(registeredPage, /登録済み/);
@@ -78,6 +78,13 @@ test("verify registration, request today's digest once, and confirm unsubscribe"
   const replayedPage = await (await request("/confirm", { method: "POST", content: { token } })).text();
   assert.match(replayedPage, /登録済み/);
   assert.ok(replayedPage.includes(`name="token" value="${newsToken}"`));
+  const canonicalOrigin = env.SUBSCRIPTIONS_ORIGIN;
+  delete env.SUBSCRIPTIONS_ORIGIN;
+  assert.equal((await request("/today", { method: "POST", content: { token: newsToken } })).status, 503);
+  env.SUBSCRIPTIONS_ORIGIN = "https://other.example.test";
+  assert.equal((await request("/today", { method: "POST", content: { token: newsToken } })).status, 503);
+  assert.equal(mails.length, 1);
+  env.SUBSCRIPTIONS_ORIGIN = canonicalOrigin;
   assert.equal((await request("/today", { method: "POST", content: { token: newsToken } })).status, 200);
   const [, recipient, subject, body] = mails[1];
   assert.equal(recipient, email);
@@ -86,12 +93,12 @@ test("verify registration, request today's digest once, and confirm unsubscribe"
   await request("/today", { method: "POST", content: { token: newsToken } });
   assert.equal(mails.length, 2);
 
-  const [{ token: unsubscribe }] = await (await request("/internal/recipients", { secret: true })).json();
+  const { subscribers: [{ token: unsubscribe }] } = await (await request("/internal/recipients", { secret: true })).json();
   assert.ok(body.endsWith("/unsubscribe?token=" + unsubscribe));
   assert.match(await (await request("/unsubscribe?token=" + unsubscribe)).text(), /解除を確定する/);
-  assert.equal((await (await request("/internal/recipients", { secret: true })).json()).length, 1);
+  assert.equal((await (await request("/internal/recipients", { secret: true })).json()).subscribers.length, 1);
   await request("/unsubscribe", { method: "POST", content: { token: unsubscribe } });
-  assert.deepEqual(await (await request("/internal/recipients", { secret: true })).json(), []);
+  assert.deepEqual(await (await request("/internal/recipients", { secret: true })).json(), { subscribers: [] });
   assert.equal((await request("/today", { method: "POST", content: { token: newsToken } })).status, 404);
   assert.equal((await request(verify.pathname + verify.search)).status, 400);
 

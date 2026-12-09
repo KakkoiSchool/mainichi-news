@@ -36,11 +36,17 @@ def portal_request(origin, token, method, path, *, payload=None, status=200):
 
 
 def get_subscribers(origin, token):
-    records = json.loads(portal_request(origin, token, "GET", "/internal/recipients"))
-    if not isinstance(records, list):
+    response = json.loads(portal_request(origin, token, "GET", "/internal/recipients"))
+    if isinstance(response, dict):
+        records = response.get("subscribers")
+        if not isinstance(records, list):
+            raise TypeError("Invalid subscription portal response")
+    elif isinstance(response, list):
+        records = response
+        if all(isinstance(record, str) for record in records):
+            return None, records
+    else:
         raise TypeError("Invalid subscription portal response")
-    if all(isinstance(record, str) for record in records):
-        return None, records
     links = {}
     for record in records:
         if (not isinstance(record, dict) or not isinstance(record.get("email"), str)
@@ -68,7 +74,7 @@ if __name__ == "__main__":
     cfg.deliver.to = ""
     subscribers = links
     cfg.deliver.recipients = list(subscribers)
-    cfg.deliver.unsubscribe_links = {email.casefold(): link for email, link in subscribers.items()}
+    cfg.deliver.unsubscribe_links = {email: link for email, link in subscribers.items()}
 
     def publish(day, digest, markdown):
         try:

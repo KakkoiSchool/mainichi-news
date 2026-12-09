@@ -128,7 +128,8 @@ class DeliverConfig:
         addresses = [address for _, address in getaddresses([self.to]) if address]
         unique = {}
         for address in [*addresses, *self.recipients]:
-            unique.setdefault(address.casefold(), address)
+            key = address if self.unsubscribe_links else address.casefold()
+            unique.setdefault(key, address)
         return list(unique.values())
 
 
