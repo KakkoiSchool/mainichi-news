@@ -6,6 +6,7 @@ import smtplib
 import ssl
 from email.message import EmailMessage
 from email.utils import formataddr, formatdate, make_msgid
+from html import escape
 
 from ..config import Config, ConfigError
 from ..models import Digest
@@ -42,20 +43,40 @@ class EmailDeliverer:
 
         message = self.build_message(digest, subject, markdown, html)
         envelope = {"to_addrs": cfg.envelope_recipients} if cfg.recipients else {}
+        def deliver(smtp):
+            smtp.login(cfg.smtp_user, cfg.smtp_password)
+            if not cfg.unsubscribe_links:
+                return smtp.send_message(message, **envelope)
+            refused = {}
+            for address in cfg.envelope_recipients:
+                link = cfg.unsubscribe_links[address.casefold()]
+                footer = f'<p><a href="{escape(link, quote=True)}">配信解除</a></p>'
+                body, closing, tail = html.rpartition("</body>")
+                personalized_html = body + footer + closing + tail if closing else html + footer
+                personal = self.build_message(
+                    digest, subject, f"{markdown}\n\n配信解除: {link}", personalized_html
+                )
+                personal["List-Unsubscribe"] = f"<{link}>"
+                try:
+                    refused.update(smtp.send_message(personal, to_addrs=[address]))
+                except smtplib.SMTPRecipientsRefused as exc:
+                    refused.update(exc.recipients)
+            if len(refused) == len(cfg.envelope_recipients):
+                raise smtplib.SMTPRecipientsRefused(refused)
+            return refused
+
         context = ssl.create_default_context()
         try:
             if cfg.smtp_port == 465:
                 with smtplib.SMTP_SSL(cfg.smtp_host, cfg.smtp_port, timeout=30, context=context) as smtp:
-                    smtp.login(cfg.smtp_user, cfg.smtp_password)
-                    refused = smtp.send_message(message, **envelope)
+                    refused = deliver(smtp)
             else:
                 with smtplib.SMTP(cfg.smtp_host, cfg.smtp_port, timeout=30) as smtp:
                     smtp.ehlo()
                     if cfg.smtp_starttls:
                         smtp.starttls(context=context)
                         smtp.ehlo()
-                    smtp.login(cfg.smtp_user, cfg.smtp_password)
-                    refused = smtp.send_message(message, **envelope)
+                    refused = deliver(smtp)
         except (smtplib.SMTPException, OSError) as exc:
             if cfg.recipients:
                 raise ConfigError(f"メール送信に失敗: {type(exc).__name__}") from exc

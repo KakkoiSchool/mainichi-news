@@ -117,6 +117,7 @@ class DeliverConfig:
     smtp_user: str = ""
     smtp_password: str = ""
     recipients: list[str] = field(default_factory=list)
+    unsubscribe_links: dict[str, str] = field(default_factory=dict)
 
     @property
     def email_enabled(self) -> bool:

@@ -1,0 +1,89 @@
+import assert from "node:assert/strict";
+import { createHash, timingSafeEqual } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { DatabaseSync } from "node:sqlite";
+import { test } from "node:test";
+
+test("verify registration, request today's digest once, and confirm unsubscribe", async () => {
+  const db = new DatabaseSync(":memory:");
+  for (const name of ["0001_subscriptions.sql", "0002_delivery.sql"]) {
+    db.exec(await readFile(new URL("../migrations/" + name, import.meta.url), "utf8"));
+  }
+  const dbBinding = {
+    prepare(sql) {
+      const query = db.prepare(sql);
+      const bind = (...args) => ({
+        first: () => query.get(...args),
+        all: () => ({ results: query.all(...args) }),
+        run: () => ({ meta: query.run(...args) }),
+      });
+      return { bind, ...bind() };
+    },
+    batch(queries) {
+      db.exec("BEGIN");
+      try {
+        const result = queries.map(query => query.run());
+        db.exec("COMMIT");
+        return result;
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+    },
+  };
+  const mails = [];
+  crypto.subtle.timingSafeEqual = (a, b) => timingSafeEqual(a, b);
+  globalThis.captureMail = (...mail) => { mails.push(mail); };
+  const worker = await readFile(new URL("../index.mjs", import.meta.url), "utf8");
+  const source = worker.replace('import { sendConfirmation, sendMail } from "./smtp.mjs";',
+    "const sendConfirmation = globalThis.captureMail, sendMail = globalThis.captureMail;");
+  const { default: app } = await import("data:text/javascript;base64," + Buffer.from(source).toString("base64"));
+
+  const origin = "https://news.example.test";
+  const email = "student@example.test";
+  const key = "test-delivery-key";
+  const env = { DB: dbBinding, SUBSCRIPTIONS_READ_TOKEN: key, SUBSCRIPTIONS_ORIGIN: origin };
+  function request(path, { method = "GET", content, secret } = {}) {
+    const headers = { Origin: origin };
+    if (secret) headers.Authorization = "Bearer " + key;
+    let body;
+    if (content) {
+      body = method === "PUT" ? JSON.stringify(content) : new URLSearchParams(content).toString();
+      headers["Content-Length"] = Buffer.byteLength(body);
+      headers["Content-Type"] = method === "PUT" ? "application/json" : "application/x-www-form-urlencoded";
+    }
+    return app.fetch(new Request(origin + path, { method, body, headers }), env);
+  }
+
+  assert.equal((await request("/internal/recipients")).status, 404);
+  assert.equal((await request("/request", { method: "POST", content: { email, action: "subscribe" } })).status, 200);
+  const verify = new URL(mails[0][3]);
+  const token = verify.searchParams.get("token");
+  assert.ok(db.prepare("SELECT 1 FROM requests WHERE token_hash = ?").get(
+    createHash("sha256").update(token).digest("hex")));
+  const day = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Tokyo" }).format(new Date());
+  assert.equal((await request("/internal/digest", {
+    method: "PUT", secret: true, content: { day, subject: "Test digest", markdown: "Today's story" },
+  })).status, 204);
+  assert.equal((await request(verify.pathname + verify.search)).status, 200);
+  assert.deepEqual(await (await request("/internal/recipients", { secret: true })).json(), []);
+  const registered = await request("/confirm", { method: "POST", content: { token } });
+  const registeredPage = await registered.text();
+  assert.match(registeredPage, /登録済み/);
+  const newsToken = registeredPage.match(/name="token" value="([a-f0-9]{64})"/)[1];
+  assert.equal((await request("/today", { method: "POST", content: { token: newsToken } })).status, 200);
+  const [, recipient, subject, body] = mails[1];
+  assert.equal(recipient, email);
+  assert.equal(subject, "Test digest");
+  assert.match(body, /Today's story/);
+  await request("/today", { method: "POST", content: { token: newsToken } });
+  assert.equal(mails.length, 2);
+
+  const [{ token: unsubscribe }] = await (await request("/internal/recipients", { secret: true })).json();
+  assert.ok(body.endsWith("/unsubscribe?token=" + unsubscribe));
+  assert.match(await (await request("/unsubscribe?token=" + unsubscribe)).text(), /解除を確定する/);
+  assert.equal((await (await request("/internal/recipients", { secret: true })).json()).length, 1);
+  await request("/unsubscribe", { method: "POST", content: { token: unsubscribe } });
+  assert.deepEqual(await (await request("/internal/recipients", { secret: true })).json(), []);
+  assert.equal((await request("/today", { method: "POST", content: { token: newsToken } })).status, 404);
+});

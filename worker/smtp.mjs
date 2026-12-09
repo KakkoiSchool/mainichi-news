@@ -3,10 +3,15 @@ import { connect } from "cloudflare:sockets";
 const encoder = new TextEncoder();
 
 function base64(value) {
-  return btoa(String.fromCharCode(...encoder.encode(value)));
+  const bytes = encoder.encode(value);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 8192) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  }
+  return btoa(binary);
 }
 
-export async function sendConfirmation(env, email, action, url) {
+export async function sendMail(env, email, subjectText, text) {
   // Keep envelope commands limited to plain mailbox addresses.
   if (!/^[\x21-\x7e]+@[^<>\s]+$/.test(env.SMTP_FROM) || /[<>]/.test(env.SMTP_FROM)) {
     throw new Error("Invalid SMTP_FROM");
@@ -42,12 +47,8 @@ export async function sendConfirmation(env, email, action, url) {
     await reply(expected);
   }
 
-  const label = action === "subscribe" ? "登録" : "解除";
-  const subject = base64(`毎日ニュース 配信${label}の確認`);
-  const content = base64(
-    `配信の${label}を確定するには、1時間以内に下のリンクを開いてください。\r\n` +
-    `${url}\r\n\r\n心当たりがなければ、このメールを無視してください。\r\n`,
-  ).match(/.{1,76}/g).join("\r\n");
+  const subject = base64(subjectText);
+  const content = base64(text.replace(/\r?\n/g, "\r\n")).match(/.{1,76}/g).join("\r\n");
   const message = [
     `From: ${env.SMTP_FROM}`, `To: ${email}`, `Subject: =?UTF-8?B?${subject}?=`,
     `Date: ${new Date().toUTCString()}`, `Message-ID: <${crypto.randomUUID()}@${env.SMTP_FROM.split("@").at(-1)}>`,
@@ -70,4 +71,12 @@ export async function sendConfirmation(env, email, action, url) {
     reader.releaseLock();
     await socket.close().catch(() => {});
   }
+}
+
+export async function sendConfirmation(env, email, action, url, unsubscribeUrl) {
+  const label = action === "subscribe" ? "登録" : "解除";
+  const footer = unsubscribeUrl ? `\n\n配信解除: ${unsubscribeUrl}` : "";
+  await sendMail(env, email, `毎日ニュース 配信${label}の確認`,
+    `配信の${label}を確定するには、1時間以内に下のリンクを開いてください。\n` +
+    `${url}\n\n心当たりがなければ、このメールを無視してください。${footer}`);
 }

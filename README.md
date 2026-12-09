@@ -95,7 +95,7 @@ env   : --env    > $MAINICHI_NEWS_ENV    > ~/.config/mainichi-news/.env
 
 [毎日ニュースの配信ページ](https://kakkoischool.github.io/mainichi-news/)
 
-配信ページでメールアドレスを入力し、「登録する」か「解除する」を選びます。届いた確認メールのリンクを開き、ページで手続きを確定します。リンクの有効期限は1時間です。アドレスと登録状況はサーバーの SQLite に保存されます。生徒用の API キーや GitHub アカウントは不要です。
+配信ページでメールアドレスを入力し、「登録する」か「解除する」を選びます。届いた確認メールのリンクを開き、ページで手続きを確定します。リンクの有効期限は1時間です。アドレスと登録状況はサーバーの SQLite に保存されます。生徒用の API キーや GitHub アカウントは不要です。登録が完了すると「今日のニュースを受け取る」ボタンが表示され、朝の配信で生成された当日のダイジェストをメールで受け取れます。各ニュースメールの末尾から配信解除の確認画面を開けます。
 
 ### 管理者向け 配信ページを公開する
 
@@ -105,27 +105,8 @@ env   : --env    > $MAINICHI_NEWS_ENV    > ~/.config/mainichi-news/.env
 2. `npx wrangler d1 migrations apply DB --remote` を実行してから `npx wrangler deploy` で Worker を公開します。
 3. Worker の環境に `SUBSCRIPTIONS_ORIGIN` と `SUBSCRIPTIONS_READ_TOKEN` を設定します。オリジンは公開した Worker の HTTPS オリジンで、末尾のスラッシュは省きます。トークンは十分に長いランダムな値を作り、Worker の Secrets に保存します。
 4. Worker の Secrets に `SMTP_USER`、`SMTP_PASSWORD`、`SMTP_FROM` を登録します。Worker は既存の Gmail アプリパスワードを使い、Gmail SMTP の TLS ポート 465 で確認メールを送ります。
-5. GitHub Actions の Variables に同じ `SUBSCRIPTIONS_ORIGIN`、Secrets に同じ `SUBSCRIPTIONS_READ_TOKEN` を設定します。**Publish subscription page** を手動実行すると公開ページに登録・解除へのリンクが表示されます。
-
-### Python サーバーで運用する場合
-
-既存の SMTP 設定を使って、Python 3.13 が動く常時稼働のサーバーに配信ページを置きます。ページを公開するリバースプロキシには HTTPS を設定し、アクセスログには確認リンクのクエリ文字列を記録しないようにしてください。プロキシでも公開フォームのリクエストをレート制限してください。
-
-サーバーの環境に以下を設定します。
-
-- `SUBSCRIPTIONS_ORIGIN` は配信ページの HTTPS オリジンです。末尾のスラッシュは省きます。
-- `SUBSCRIPTIONS_DB` は永続ボリューム上の SQLite ファイルの絶対パスです。サービスのユーザーだけが読み書きできるディレクトリに置きます。
-- `SUBSCRIPTIONS_READ_TOKEN` は `python -c 'import secrets; print(secrets.token_urlsafe(32))'` などで生成した共有シークレットです。
-- SMTP 設定は下の「メール送信の設定」を参照してください。サーバーでは TLS が必須です。
-
-サーバーのプロセスマネージャーから次のコマンドを常時実行し、リバースプロキシから `127.0.0.1:8080` へ転送します。
-
-```bash
-uv run --locked --with gunicorn gunicorn --bind 127.0.0.1:8080 \
-  --workers 2 --threads 4 'mainichi_news.subscriptions:create_app()'
-```
-
-GitHub Actions の Variables に同じ `SUBSCRIPTIONS_ORIGIN` を設定し、Secrets に `SUBSCRIPTIONS_READ_TOKEN` を登録すると、日次ジョブは確認済みの宛先を非公開の API から取得します。既存の管理者宛先にも引き続き配信します。設定後、Actions の **Publish subscription page** を手動実行すると公開ページに登録・解除へのリンクが表示されます。
+5. 既存の管理者宛先にも配信する場合は、配信ページでそのアドレスを登録・確認してください。ポータル連携後の日次配信は確認済みの宛先に送ります。
+6. GitHub Actions の Variables に同じ `SUBSCRIPTIONS_ORIGIN`、Secrets に同じ `SUBSCRIPTIONS_READ_TOKEN` を設定します。**Publish subscription page** を手動実行すると公開ページに登録・解除へのリンクが表示されます。
 
 ## メール送信の設定
 

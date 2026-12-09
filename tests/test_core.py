@@ -190,3 +190,36 @@ def test_use_utf8_stdio_reconfigures_both_streams(monkeypatch):
     monkeypatch.setattr(sys, "stderr", FakeStream())
     cli.use_utf8_stdio()
     assert calls == [{"encoding": "utf-8", "errors": "replace"}] * 2
+
+
+def test_hosted_digest_has_a_private_unsubscribe_link_for_each_recipient(digest):
+    from unittest.mock import patch
+
+    from mainichi_news.config import Config
+    from mainichi_news.deliver.email import EmailDeliverer
+
+    cfg = Config()
+    cfg.deliver.smtp_host = "smtp.example.test"
+    cfg.deliver.smtp_port = 465
+    cfg.deliver.smtp_user = "sender@example.test"
+    cfg.deliver.smtp_password = "test-secret"
+    cfg.deliver.recipients = ["first@example.test", "second@example.test"]
+    cfg.deliver.unsubscribe_links = {
+        address: f"https://news.example.test/unsubscribe?token={index}"
+        for index, address in enumerate(cfg.deliver.recipients)
+    }
+
+    with patch("mainichi_news.deliver.email.smtplib.SMTP_SSL") as smtp:
+        client = smtp.return_value.__enter__.return_value
+        client.send_message.return_value = {}
+        delivery = EmailDeliverer(cfg).send(digest, digest.subject, "news", "<p>news</p>")
+
+    assert delivery == "email:accepted=2,refused=0"
+    for index, (args, kwargs) in enumerate(client.send_message.call_args_list):
+        address = cfg.deliver.recipients[index]
+        message = args[0]
+        assert kwargs["to_addrs"] == [address]
+        link = cfg.deliver.unsubscribe_links[address]
+        for body in message.iter_parts():
+            assert link in body.get_content()
+            assert cfg.deliver.unsubscribe_links[cfg.deliver.recipients[1 - index]] not in body.get_content()

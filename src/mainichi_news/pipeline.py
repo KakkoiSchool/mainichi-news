@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from datetime import date
 
 from . import format as fmt
@@ -60,6 +61,7 @@ def run_once(
     *,
     force: bool = False,
     email: bool = True,
+    publish: Callable[[date, Digest, str], None] | None = None,
 ) -> int:
     """Run the daily job once. Returns a process exit code."""
     day = day or date.today()
@@ -81,6 +83,8 @@ def run_once(
 
     markdown = fmt.render_markdown(digest)
     html = fmt.render_html(digest)
+    if publish is not None:
+        publish(day, digest, markdown)
 
     try:
         delivered = deliver(cfg, digest, markdown, html, email=email)

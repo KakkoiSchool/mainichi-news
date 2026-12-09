@@ -1,7 +1,9 @@
-"""Load confirmed subscribers privately and run the existing daily pipeline."""
+"""Publish the day's digest and deliver to confirmed subscribers."""
 
 import json
+import logging
 import os
+import re
 from http.client import HTTPSConnection
 from urllib.parse import urlsplit
 
@@ -9,41 +11,66 @@ from mainichi_news.config import load_config
 from mainichi_news.pipeline import run_once
 
 
-def get_recipients(origin, token):
+def portal_request(origin, token, method, path, *, payload=None, status=200):
     parsed = urlsplit(origin)
-    if parsed.scheme != "https" or not parsed.hostname or origin != f"https://{parsed.netloc}":
+    if (parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password
+            or origin != f"https://{parsed.netloc}"):
         raise ValueError("Invalid subscription portal HTTPS origin")
-    if parsed.username or parsed.password:
-        raise ValueError("Unexpected credentials in subscription portal origin")
     connection = HTTPSConnection(parsed.hostname, parsed.port, timeout=20)
+    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
     try:
-        connection.request("GET", "/internal/recipients", headers={
-            "Authorization": f"Bearer {token}",
-            "Accept": "application/json",
-        })
+        body = None
+        if payload is not None:
+            body = json.dumps(payload, ensure_ascii=False).encode()
+            headers["Content-Type"] = "application/json"
+        connection.request(method, path, body=body, headers=headers)
         response = connection.getresponse()
-        if response.status != 200:
+        if response.status != status:
             raise RuntimeError(f"Subscription portal returned HTTP {response.status}")
-        payload = response.read(1_000_001)
+        data = response.read(1_000_001)
     finally:
         connection.close()
-    if len(payload) > 1_000_000:
+    if len(data) > 1_000_000:
         raise ValueError("Subscription portal response is too large")
-    recipients = json.loads(payload)
-    if not isinstance(recipients, list) or not all(isinstance(item, str) for item in recipients):
-        raise ValueError("Invalid subscription portal response")
-    return recipients
+    return data
+
+
+def get_subscribers(origin, token):
+    records = json.loads(portal_request(origin, token, "GET", "/internal/recipients"))
+    if not isinstance(records, list):
+        raise TypeError("Invalid subscription portal response")
+    links = {}
+    for record in records:
+        if (not isinstance(record, dict) or not isinstance(record.get("email"), str)
+                or not isinstance(record.get("token"), str)
+                or not re.fullmatch(r"[a-f0-9]{64}", record["token"])):
+            raise ValueError("Invalid subscription portal record")
+        links[record["email"]] = f"{origin}/unsubscribe?token={record['token']}"
+    return links
 
 
 if __name__ == "__main__":
-    import logging
-
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     cfg = load_config()
     origin = os.environ.get("SUBSCRIPTIONS_ORIGIN")
-    if origin:
+    if not origin:
+        raise SystemExit(run_once(cfg))
+    try:
+        token = os.environ["SUBSCRIPTIONS_READ_TOKEN"]
+        subscribers = get_subscribers(origin, token)
+    except (KeyError, OSError, TypeError, ValueError, RuntimeError) as exc:
+        raise SystemExit(f"Could not load subscribers ({type(exc).__name__})") from None
+    cfg.deliver.to = ""
+    cfg.deliver.recipients = list(subscribers)
+    cfg.deliver.unsubscribe_links = {email.casefold(): link for email, link in subscribers.items()}
+
+    def publish(day, digest, markdown):
         try:
-            cfg.deliver.recipients = get_recipients(origin, os.environ["SUBSCRIPTIONS_READ_TOKEN"])
-        except (KeyError, OSError, ValueError, RuntimeError) as exc:
-            raise SystemExit(f"Could not load subscribers ({type(exc).__name__})") from None
-    raise SystemExit(run_once(cfg))
+            portal_request(
+                origin, token, "PUT", "/internal/digest", status=204,
+                payload={"day": day.isoformat(), "subject": digest.subject, "markdown": markdown},
+            )
+        except (OSError, ValueError, RuntimeError) as exc:
+            raise SystemExit(f"Could not publish digest ({type(exc).__name__})") from None
+
+    raise SystemExit(run_once(cfg, publish=publish))
